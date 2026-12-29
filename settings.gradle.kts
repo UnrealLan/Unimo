@@ -12,5 +12,6 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "NimoReader"
+// Nimo Scaffold 修改工程名。
+rootProject.name = "NimoScaffold"
 include(":app")

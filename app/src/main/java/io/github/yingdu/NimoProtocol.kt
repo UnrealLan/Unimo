@@ -1,6 +1,7 @@
 // Nimo 眼镜蓝牙协议（帧编解码部分）
 // 移植自 MentraOS（Apache License 2.0）的 Nimo 驱动，提交 2c91f97be（2026-07-17，动态画布之前的版本）。
 // https://github.com/Mentra-Community/MentraOS
+// Nimo Scaffold 修改：提取弹窗图标，重组前逐片校验并限制缓存。
 package io.github.yingdu
 
 import java.io.ByteArrayOutputStream
@@ -32,6 +33,7 @@ object NimoProtocol {
     const val CMD_INSTRUCTION_REPORT = 0x06
     const val CMD_CONTROL_INSTRUCTION = 0x07
     const val CMD_CONTROL_NOTIFICATION = 0x09
+    const val NOTIFICATION_ICON_OTHER = 31
     const val NOTIFICATION_SEND = 0x01
 
     const val GET_BATTERY = 0x06
@@ -110,18 +112,11 @@ object NimoProtocol {
     const val COMPRESSION_ZLIB = 0x07
     const val MAX_BRIGHTNESS_LEVEL = 16
 
-    // 眼镜主界面的原生看板：左边天气/运动，右边一张卡片（位置 / 待办 / 备忘录 / 新闻 / 股票）
-    const val SET_DASH_RIGHT_LAYOUT = 0x0C  // 右侧放哪张卡片
-    const val SET_DASH_LEFT_LAYOUT = 0x18
-    const val DASH_RIGHT_LOCATION = 0       // 位置卡片：显示手机发来的一张图
-    const val DASH_RIGHT_STOCK = 4
-    const val DASH_LEFT_WEATHER = 1
+    // 仅应答固件主页的原生拉取，回显卡片编号与请求号。
     const val APP_ID_HOME = 0x00
     const val DASH_RES_STATE = 0xFF         // 回应眼镜拉取的状态帧
     const val DASH_RES_TYPE_STATE = 0x03
     const val DASH_STATE_ACCEPTED = 0
-    const val DASH_MAP_WIDTH = 304          // 位置卡片的图片大小
-    const val DASH_MAP_HEIGHT = 180
 }
 
 /** CRC-16/CCITT-FALSE：init 0xFFFF，poly 0x1021，不反转，无末尾异或。 */
@@ -206,7 +201,7 @@ object NimoFrameCodec {
     /**
      * 提词器正文内容：13 字节头 + UTF-8 文本 + 结尾 0。
      * 头部：u32 a, u16 文本字节数, u32 b, u16 c, u8 0（都是小端）。
-     * a、b、c 原来都填 0（静态页），眼镜左上角的进度百分比一直不动。实测 b = 百分比、c = 100 时左上角会跟着变（见 PrompterMeta，2026-10-26）。
+     * 静态页使用默认值 0。
      */
     fun prompterTextContent(text: String, a: Long = 0, b: Long = 0, c: Int = 0): ByteArray {
         val bytes = text.toByteArray(Charsets.UTF_8)
@@ -338,57 +333,63 @@ object NimoFrameCodec {
 
 /** 多包回复重组：按 (cmd,key) 分组，index 1 为首片，0 为末片。 */
 class NimoReceiveAssembler {
-    private class Pending {
-        var firstAppPayload: ByteArray? = null
-        val dataByIndex = mutableMapOf<Int, ByteArray>()
-        val startTime = System.currentTimeMillis()
+    private class Pending(val status: Int) {
+        val data = ByteArrayOutputStream()
+        var next = 1
+        val started = System.nanoTime()
     }
 
     private val pending = mutableMapOf<Int, Pending>()
+    // 序号 0 既是单包也是末片。已知组损坏时只丢到下一个末片或新首片。
+    private val rejected = mutableSetOf<Int>()
 
     fun ingest(packet: ByteArray): List<ByteArray> {
-        if (packet.size < 8) return emptyList()
-        val len = (packet[2].toInt() and 0xFF) or ((packet[3].toInt() and 0xFF) shl 8)
+        if (packet.size < 10) return emptyList()
+        val group = ((packet[8].toInt() and 0xFF) shl 8) or (packet[9].toInt() and 0xFF)
         val index = (packet[6].toInt() and 0xFF) or ((packet[7].toInt() and 0xFF) shl 8)
-        if (packet.size < 8 + len) return emptyList()
-        val app = packet.copyOfRange(8, 8 + len)
-        if (app.size < 2) return if (index == 0) listOf(packet) else emptyList()
-
-        val group = ((app[0].toInt() and 0xFF) shl 8) or (app[1].toInt() and 0xFF)
-        if (index == 0) {
-            val p = pending.remove(group) ?: return listOf(packet)
-            p.dataByIndex[Int.MAX_VALUE] = dataSection(app)
-            return listOf(reframe(p))
+        val frame = NimoFrameCodec.decode(packet)
+        if (frame?.statusCode == null || frame.data == null) {
+            pending.remove(group)
+            if (index != 0) rejected.add(group) else rejected.remove(group)
+            return emptyList()
         }
-        if (index == 1 && pending[group]?.firstAppPayload != null) pending.remove(group)
-        val p = pending.getOrPut(group) { Pending() }
-        if (index == 1) p.firstAppPayload = app
-        p.dataByIndex[index] = dataSection(app)
-        return emptyList()
+        if (index == 1) {
+            rejected.remove(group)
+            if (group !in pending && pending.size >= 16) {
+                rejected.add(group)
+                return emptyList()
+            }
+            pending[group] = Pending(frame.statusCode)
+        }
+        if (index == 0 && rejected.remove(group)) return emptyList()
+        val p = pending[group]
+        if (p == null && index == 0) return listOf(packet)
+        if (p == null || (index != 0 && index != p.next) || p.status != frame.statusCode ||
+            p.data.size() + frame.data.size > 0xFFFF - 5) {
+            pending.remove(group)
+            if (index != 0) rejected.add(group)
+            return emptyList()
+        }
+        p.data.write(frame.data)
+        p.next++
+        if (index != 0) return emptyList()
+        pending.remove(group)
+        val app = NimoFrameCodec.applicationHeader(group ushr 8, group and 255, p.data.size()) +
+            p.status.toByte() + p.data.toByteArray()
+        return listOf(NimoFrameCodec.transportHeader(app) + app)
     }
 
     fun cleanup(timeoutMs: Long = 10_000) {
-        val now = System.currentTimeMillis()
-        pending.entries.removeAll { now - it.value.startTime >= timeoutMs }
+        val now = System.nanoTime()
+        pending.entries.removeAll { (group, p) ->
+            val expired = (now - p.started) / 1_000_000 >= timeoutMs
+            if (expired) rejected.add(group)
+            expired
+        }
     }
 
-    fun reset() = pending.clear()
-
-    private fun dataSection(app: ByteArray) =
-        if (app.size <= 5) ByteArray(0) else app.copyOfRange(5, app.size)
-
-    private fun reframe(p: Pending): ByteArray {
-        val merged = ByteArrayOutputStream()
-        for (k in p.dataByIndex.keys.sorted()) merged.write(p.dataByIndex[k]!!)
-        val data = merged.toByteArray()
-        val first = p.firstAppPayload
-        val app = ByteArray(5 + data.size)
-        app[0] = if (first != null && first.isNotEmpty()) first[0] else 0
-        app[1] = if (first != null && first.size >= 2) first[1] else 0
-        app[2] = (data.size and 0xFF).toByte()
-        app[3] = ((data.size shr 8) and 0xFF).toByte()
-        app[4] = if (first != null && first.size >= 5) first[4] else 0
-        data.copyInto(app, 5)
-        return NimoFrameCodec.transportHeader(app, 0) + app
+    fun reset() {
+        pending.clear()
+        rejected.clear()
     }
 }

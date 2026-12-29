@@ -1,63 +1,33 @@
+// Nimo Scaffold 修改：仅展示随附的本地许可和设备数据说明。
 package io.github.yingdu
 
-/**
- * 免责说明和隐私说明。第一次打开萤读时要点「同意」才能用；之后在「我的 → 关于」随时能看。
- * 内容有实质改动时把 VERSION 加一，用户下次打开会再看到一次。
- */
-object Legal {
-    const val VERSION = 15
+import android.app.Activity
+import android.app.AlertDialog
 
-    const val DISCLAIMER =
-        "1. NimoGo 是个人开发的非官方第三方 app，与 Nimo 眼镜的厂商没有任何关系，也没有得到厂商的授权或认可。" +
-        "「Nimo」是其所有者的商标，这里只用来说明 NimoGo 适用于哪种设备。\n\n" +
-        "2. NimoGo 通过蓝牙直接控制眼镜的显示和麦克风。眼镜固件更新后，部分功能可能失效或表现异常。" +
-        "使用 NimoGo 遇到的问题请反馈给 NimoGo 作者，不要找眼镜厂商的客服。\n\n" +
-        "3. NimoGo 按现状免费提供，不保证没有错误，也不保证一直可用。因使用 NimoGo 造成的设备异常、数据丢失、耗电、流量费用，" +
-        "以及你在第三方服务（语音识别、大模型、地图等）上产生的费用，作者不承担责任。\n\n" +
-        "4. 请注意安全：开车、骑车、过马路时不要看眼镜上的内容。\n\n" +
-        "5. 股票行情、天气、景点介绍等信息来自第三方公开接口，可能延迟、出错或中断，仅供参考，不构成投资建议。\n\n" +
-        "6. 「全天记忆」和「实时字幕」会用眼镜麦克风录下、转写身边人说的话。" +
-        "各地法律对录音的要求不同，有的地方要求所有在场的人都同意。请遵守当地法律、尊重他人隐私，必要时先告知对方，不要用来偷录，" +
-        "也不要把转写的文字随意传给别人。录音和文字会发给你自己选的第三方服务处理（见隐私说明）。"
+internal object Legal {
+    private val notices = linkedMapOf(
+        "来源与版权" to "licenses/NOTICE.txt",
+        "Apache License 2.0" to "licenses/Apache-2.0.txt",
+        "Fusion Pixel Font" to "fonts/OFL-Fusion-Pixel.txt",
+        "GNU Unifont" to "fonts/OFL-Unifont.txt",
+    )
 
-    const val PRIVACY =
-        "NimoGo 没有自己的服务器，不会把你的任何数据发给作者。设置、转写的文字、总结、看过的记录都只存在这台手机上，" +
-        "不参与系统备份，卸载 NimoGo 就一起删除。\n\n" +
-        "只有你打开下面的功能时，相应的数据才会直接从手机发给对应的服务，由对方按它自己的隐私政策处理（有的服务器在境外）：\n" +
-        "· 全天记忆、实时字幕 · 转文字：选「手机离线」时在手机上转，录音不发出去；选在线服务时，录音发给你选的语音识别服务（硅基流动、OpenAI、Groq、阿里百炼国内站或国际站，或你填的 OpenAI 兼容接口），用你自己的 API Key。" +
-        "录音只用来转文字：全天记忆的录音转好文字就删掉（没转成的最多留一天），实时字幕的声音不在手机上保存。\n" +
-        "· 全天记忆 · 每天总结、问 AI：转写的文字发给你选的大模型（Claude、硅基流动、DeepSeek、OpenAI，或你填的 OpenAI 兼容接口），用你自己的 API Key。\n" +
-        "· AI 代理：语音菜单里说的命令在手机上离线转文字，你确认发送后，文字写进你自己填的 GitHub 私有仓库（Issue 和评论），用你自己的令牌；" +
-        "有命令在处理时每分钟去读那个仓库的评论。打开「收代理的通知」时，代理 app 发来的「NimoGo #编号：」消息由 NimoGo 写成那条命令的评论；" +
-        "最近 20 条通知的来源和开头只记在内存里，给你排查用。\n" +
-        "· 场景助手：中文场景的录音在手机上离线转文字，不发出去；日语、英语场景（或你选了「全部在线」时）每句录音发给你设的在线转文字服务（比如 Groq），用你自己的 Key；按键要建议时，最近一段对话的文字和场景设置发给你选的大模型（Groq、Google Gemini、Claude、OpenAI、DeepSeek，或你填的 OpenAI 兼容接口），" +
-        "复盘时发整场对话的文字，用你自己的 API Key。对话和复盘只存在手机上。" +
-        "即时翻译默认在手机上离线做（Google ML Kit），对话不发出去，只有第一次下载语言包时连 Google 的服务器；选了用大模型翻时，对方每句话的文字发给你选的大模型。\n" +
-        "· 导航：导航期间的精确位置、目的地和路线由 Google Navigation SDK 发给 Google，用你自己的 API Key；" +
-        "从 Google Maps 共享过来的短链接会访问 Google 的服务器展开；在 NimoGo 里输入地名，或用语音说出要去的地方时，这句话和当前位置发给 Google 地点搜索（Places API，用你自己的 API Key；用不了时改用手机系统的地理编码）。说出的地名先在手机上离线转成文字。\n" +
-        "· 景点介绍：精确位置发给你选的地图服务（高德或 Google），景点名称发给百度百科、维基百科。\n" +
-        "· 天气：大致位置发给 Open-Meteo 取预报，城市名的反查用 BigDataCloud，城市坐标也用 Open-Meteo。\n" +
-        "· 股票：股票代码发给雅虎财经、腾讯证券、Robinhood、微牛（Webull）。\n" +
-        "· 网络卡片：按你填的网址、请求头和请求体去请求。\n" +
-        "· 语音跟读：识别在手机上离线做，声音和识别结果不发给任何服务；第一次用时从 GitHub（sherpa-onnx 项目的发布页）下载识别模型。" +
-        "跟读日志（识别出的文字、对齐过程）只存在手机上，你点「导出」才会存到「下载」里。\n" +
-        "· 录音：文件存在手机上。你点「转发」时，这一条录音交给你选的 app（比如 ChatGPT、Claude），由那个 app 处理。\n" +
-        "· 学习卡：卡片和导入的 CSV 只在手机上解析、保存，不发出去。\n" +
-        "· 检查更新：每天最多一次访问 GitHub（github.com/sherlock202/nimogo 的最新发布）看有没有新版，不带个人信息；" +
-        "只有你点「立即下载」才下载安装包。可以在「关于」里关掉自动检查。\n\n" +
-        "只存在手机上的：\n" +
-        "· 全天记忆转写的文字和总结（录音不留，转好文字就删）。\n" +
-        "· 分辨说话人用的声音特征：每一轮话的音量、音高、低频比例几个数字，以及你纠正过的例子，用来判断是不是你本人在说话；" +
-        "可以在「全天记忆设置 › 分辨说话人」里关掉或清空。\n" +
-        "· 你填的各个服务的 API Key。\n\n" +
-        "权限用途：\n" +
-        "· 蓝牙、附近的设备：连接眼镜。\n" +
-        "· 通知使用权：读取手机通知转发到眼镜，只在手机上处理，不会外传；你可以按 app 选择转发哪些。\n" +
-        "· 位置：天气（大致位置）、景点介绍（精确位置）、导航（精确位置）。\n" +
-        "· NimoGo 不申请手机的麦克风权限：全天记忆和实时字幕用的是眼镜的麦克风，声音经蓝牙传到手机。\n" +
-        "· 日历：在看板上显示今天和明天的日程。\n" +
-        "· 身体活动：在看板上显示步数。\n" +
-        "· 通知、后台运行：保持和眼镜的连接，通知转发和自动重连更稳。\n" +
-        "· 安装未知应用：只在你选「立即下载」新版后用来把安装包交给系统安装器，安装前系统会让你确认。\n\n" +
-        "所有权限都可以随时在系统设置里关掉，对应的功能停用，其他功能照常。"
+    fun show(activity: Activity) {
+        val titles = notices.keys.toTypedArray()
+        AlertDialog.Builder(activity)
+            .setTitle("开源声明与隐私说明")
+            .setMessage("连接成功后仅在本机记住最后一台眼镜的蓝牙地址，可在应用中忘记。应用不联网，眼镜麦克风默认关闭。")
+            .setPositiveButton("查看许可") { _, _ ->
+                AlertDialog.Builder(activity)
+                    .setItems(titles) { _, index ->
+                        val title = titles[index]
+                        val path = notices.getValue(title)
+                        val body = activity.assets.open(path).bufferedReader().use { it.readText() }
+                        AlertDialog.Builder(activity).setTitle(title).setMessage(body)
+                            .setPositiveButton(android.R.string.ok, null).show()
+                    }.show()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
 }

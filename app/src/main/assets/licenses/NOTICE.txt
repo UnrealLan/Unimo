@@ -1,78 +1,22 @@
+Nimo Scaffold
+基于 NimoGo v1.7.24（sherlock202/nimogo，提交 9b0ce1b）。
+Nimo Scaffold 修改了启动入口、清单、连接服务、协议、显示和音频接口、
+测试、资源及构建配置，移除了原应用业务、网络服务和发布流程。
+
 萤读 Yingdu
 Copyright 2026 codexmasterme
+萤读以 Apache License 2.0 授权。NimoGo 是萤读的修改版
+（2026-10，基于萤读 v1.0.3）「戴着 Nimo 走出去」。
+NimoGo 修改了主界面、服务、清单及构建配置，并加入导航等功能。
 
-萤读以 Apache License 2.0 授权（全文见 LICENSE）。
-眼镜用的点阵字体（app/src/main/assets/fonts/*.ydpf）由 GNU Unifont 和 Fusion Pixel Font 转换而来，
-仍按 SIL Open Font License 1.1 授权，许可证见同一文件夹。
-NimoGo 是萤读的修改版（2026-10，基于萤读 v1.0.3）：「戴着 Nimo 走出去」。
-加入了 Google Navigation SDK 导航（NavLogic.kt、NavGuide.kt、NavApp.kt），
-MainActivity.kt、ReaderService.kt、MemoryAi.kt、AndroidManifest.xml、Gradle 配置等有修改；应用名改为 NimoGo，包名 io.github.nimogo。
-Google Navigation SDK 的使用受 Google Maps Platform 服务条款约束，不随本仓库分发。
-
-萤读包含下列第三方代码：
-
-------------------------------------------------------------------------
 NimoProtocol.kt 与 NimoClient.kt 中的协议常量、帧编解码和连接流程，
 移植自 MentraOS 项目（https://github.com/Mentra-Community/MentraOS）
 提交 2c91f97be 中的 Nimo 驱动，原代码以 Apache License 2.0 授权。
 
-------------------------------------------------------------------------
-Concentus（io.github.jaredmdobson:concentus 1.0.2）
-libopus 的纯 Java 移植，萤读用它解码眼镜麦克风的 Opus 音频。
+Kotlin 标准库与 JetBrains Annotations 由 JetBrains 及贡献者提供，
+以 Apache License 2.0 授权。许可全文见仓库 LICENSE 或应用内 Apache-2.0.txt。
 
-Copyright (c) 2016 Logan Stromberg
-Copyright 2001-2011 Xiph.Org, Skype Limited, Octasic,
-                    Jean-Marc Valin, Timothy B. Terriberry,
-                    CSIRO, Gregory Maxwell, Mark Borgerding,
-                    Erik de Castro Lopo
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions
-are met:
-
-- Redistributions of source code must retain the above copyright
-notice, this list of conditions and the following disclaimer.
-
-- Redistributions in binary form must reproduce the above copyright
-notice, this list of conditions and the following disclaimer in the
-documentation and/or other materials provided with the distribution.
-
-- Neither the name of Internet Society, IETF or IETF Trust, nor the
-names of specific contributors, may be used to endorse or promote
-products derived from this software without specific prior written
-permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
-A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER
-OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
-EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
-PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
-PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
-LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
-NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-------------------------------------------------------------------------
-sherpa-onnx（k2-fsa/sherpa-onnx 1.13.8，Apache License 2.0）
-NimoGo 的语音跟读用它在手机上离线识别。AAR 里带有 ONNX Runtime（MIT License，Copyright (c) Microsoft Corporation）。
-识别模型不随安装包分发，第一次使用时从 sherpa-onnx 的 GitHub 发布页下载，许可见各模型的项目页。
-场景助手的日语离线模型 ReazonSpeech（reazon-research/reazonspeech-k2-v2）也不随安装包分发，第一次使用时从 Hugging Face 下载，许可见模型的项目页。
-
-------------------------------------------------------------------------
-Google ML Kit 离线翻译（com.google.mlkit:translate 17.0.3）
-场景助手的即时翻译用它在手机上离线翻译。使用受 ML Kit 服务条款约束（developers.google.com/ml-kit/terms），
-语言包第一次使用时从 Google 的服务器下载，不随本仓库分发。
-
-------------------------------------------------------------------------
-Apache Commons Compress（org.apache.commons:commons-compress 1.27.1，Apache License 2.0）
-用来解压下载的识别模型（.tar.bz2）。Copyright The Apache Software Foundation。
-
-------------------------------------------------------------------------
-汉字拼音表（app/src/main/assets/follow/pinyin.txt）
-由 pypinyin（MIT License，Copyright (c) 2016 mozillazg, 闲耘）生成，数据来自 pinyin-data（MIT License）。
-
-------------------------------------------------------------------------
-字形替换表（app/src/main/assets/follow/simplify.txt、app/src/main/assets/follow/t2s.txt）
-由 OpenCC 的 TSCharacters、STCharacters、JPVariants 词典生成（Apache License 2.0，Copyright (c) Carbo Kuo and contributors）。
+眼镜点阵字体由萤读转换为 .ydpf 格式，按 SIL Open Font License 1.1 授权。
+yingdu_pixel12.ydpf 源自 Fusion Pixel Font，详见 fonts/OFL-Fusion-Pixel.txt。
+yingdu_pixel16.ydpf 源自 GNU Unifont，详见 fonts/OFL-Unifont.txt。
+字体及相应许可位于 app/src/main/assets/fonts/。
