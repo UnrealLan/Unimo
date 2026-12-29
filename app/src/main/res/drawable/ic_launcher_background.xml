@@ -6,44 +6,44 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- 全铺满炭黑阳极氧化机身底板（无任何白色围边与透明留白） -->
+    <!-- 全铺满暖沙纸感天幕（非纯白，零白边，契合 Unimo 工业暖沙底色） -->
     <path android:pathData="M0,0H108V108H0Z">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:endX="108"
-                android:endY="108"
+                android:endY="96"
                 android:startX="0"
                 android:startY="0"
                 android:type="linear">
                 <item
-                    android:color="#FF252B31"
+                    android:color="#FFE8E2D5"
                     android:offset="0.0" />
                 <item
-                    android:color="#FF1A1E22"
-                    android:offset="0.52" />
+                    android:color="#FFDFD7C6"
+                    android:offset="0.62" />
                 <item
-                    android:color="#FF101316"
+                    android:color="#FFD1C7B3"
                     android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- 右镜片波导磷光绿微弱环境溢光 -->
-    <path android:pathData="M34,19H104V89H34Z">
+    <!-- 印象派暖阳散射大气光晕 -->
+    <path android:pathData="M0,0H108V96H0Z">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:centerX="70"
-                android:centerY="52"
-                android:gradientRadius="32"
+                android:centerX="44"
+                android:centerY="45"
+                android:gradientRadius="36"
                 android:type="radial">
                 <item
-                    android:color="#2E44FF97"
+                    android:color="#48FF6A2B"
                     android:offset="0.0" />
                 <item
-                    android:color="#0C44FF97"
-                    android:offset="0.55" />
+                    android:color="#1CF28F3B"
+                    android:offset="0.54" />
                 <item
-                    android:color="#0044FF97"
+                    android:color="#00DFD7C6"
                     android:offset="1.0" />
             </gradient>
         </aapt:attr>
