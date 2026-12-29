@@ -5,7 +5,7 @@ plugins {
 }
 
 val scaffoldId = providers.gradleProperty("scaffoldApplicationId")
-    .orElse("io.github.nimogo.scaffold").get()
+    .orElse("com.unimo.app").get()
 require(scaffoldId != "io.github.nimogo") { "请选择与原版 NimoGo 不同的应用 ID" }
 
 android {
