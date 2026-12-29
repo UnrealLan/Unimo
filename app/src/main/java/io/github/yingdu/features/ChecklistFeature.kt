@@ -1,5 +1,6 @@
 package io.github.yingdu.features
 
+import android.animation.LayoutTransition
 import android.content.Context
 import android.text.InputType
 import android.util.TypedValue
@@ -31,6 +32,8 @@ import io.github.yingdu.ui.theme.IndustrialTheme.Colors
 import io.github.yingdu.ui.theme.IndustrialTheme.Dimens
 import io.github.yingdu.ui.theme.IndustrialTheme.Type
 import io.github.yingdu.ui.theme.IndustrialTheme.dp
+import io.github.yingdu.ui.theme.IndustrialTheme.dpF
+import io.github.yingdu.ui.theme.TactileMotion
 
 /** 离线清单持久化接口（便于 JVM 单元测试与 Android SharedPreferences 替换）。 */
 interface ChecklistRepository {
@@ -316,20 +319,23 @@ private class ChecklistConfigScreen(
 
         val body = LinearLayout(context).apply {
             orientation = VERTICAL
+            clipChildren = false
+            clipToPadding = false
             setPadding(dp(context, 14f), dp(context, 14f), dp(context, 14f), dp(context, 24f))
         }
 
         // 新增条目输入条（对齐 V12 实体圆角框 + 信号橙添加胶囊）
+        val addBarBg = IndustrialTheme.roundedRectDrawable(
+            context = context,
+            fillColor = Colors.CARD_BG,
+            radiusDp = Dimens.POP_RADIUS_DP,
+            strokeColor = Colors.CARD_BORDER,
+            strokeDp = Dimens.BORDER_DP,
+        )
         val addBar = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = IndustrialTheme.roundedRectDrawable(
-                context = context,
-                fillColor = Colors.CARD_BG,
-                radiusDp = Dimens.POP_RADIUS_DP,
-                strokeColor = Colors.CARD_BORDER,
-                strokeDp = Dimens.BORDER_DP,
-            )
+            background = addBarBg
             setPadding(dp(context, 12f), 0, dp(context, 6f), 0)
         }
         inputField.apply {
@@ -342,6 +348,12 @@ private class ChecklistConfigScreen(
             inputType = InputType.TYPE_CLASS_TEXT
             imeOptions = EditorInfo.IME_ACTION_DONE
             setPadding(0, 0, dp(context, 8f), 0)
+            setOnFocusChangeListener { _, hasFocus ->
+                addBarBg.setStroke(
+                    dp(context, if (hasFocus) 1.8f else Dimens.BORDER_DP).coerceAtLeast(1),
+                    if (hasFocus) Colors.CHARCOAL else Colors.CARD_BORDER,
+                )
+            }
             setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_DONE) {
                     addCurrentInput()
@@ -363,14 +375,19 @@ private class ChecklistConfigScreen(
             isClickable = true
             isFocusable = true
             setPadding(dp(context, 12f), 0, dp(context, 12f), 0)
-            background = IndustrialTheme.roundedRectDrawable(
-                context = context,
-                fillColor = Colors.SIGNAL_ORANGE,
-                radiusDp = Dimens.PILL_RADIUS_DP,
+            background = TactileMotion.roundedRippleDrawable(
+                content = IndustrialTheme.roundedRectDrawable(
+                    context = context,
+                    fillColor = Colors.SIGNAL_ORANGE,
+                    radiusDp = Dimens.PILL_RADIUS_DP,
+                ),
+                radiusPx = dpF(context, 16f),
+                rippleColor = 0x33FFFFFF,
             )
             setOnClickListener { addCurrentInput() }
+            TactileMotion.attachTactilePress(this, pressTranslationDp = 1f, pressScale = 0.94f)
         }
-        addBar.addView(addButton, LayoutParams(WRAP_CONTENT, dp(context, 30f)))
+        addBar.addView(addButton, LayoutParams(WRAP_CONTENT, dp(context, 32f)))
         body.addView(
             addBar,
             LayoutParams(MATCH_PARENT, dp(context, 46f)).apply {
@@ -381,12 +398,21 @@ private class ChecklistConfigScreen(
         countLabel = buildSectionLabel(context, "")
         body.addView(countLabel, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
-        listCard = buildCardGroup(context)
-        body.addView(listCard, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        val (listCardFrame, listCardContent) = buildCardGroup(context)
+        listCard = listCardContent.apply {
+            if (TactileMotion.animationsEnabled()) {
+                layoutTransition = LayoutTransition().apply {
+                    setDuration(180L)
+                }
+            }
+        }
+        body.addView(listCardFrame, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
         val scrollView = ScrollView(context).apply {
             isVerticalScrollBarEnabled = false
             isFillViewport = true
+            clipToPadding = false
+            clipChildren = false
             addView(body, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         addView(scrollView, LayoutParams(MATCH_PARENT, 0, 1f))
@@ -535,15 +561,20 @@ private class ChecklistConfigScreen(
         isFocusable = enabled
         alpha = if (enabled) 1f else 0.30f
         contentDescription = contentDesc
-        background = IndustrialTheme.roundedRectDrawable(
-            context = context,
-            fillColor = if (danger) 0xFFFFEFEA.toInt() else Colors.SANDSTONE_BG,
-            radiusDp = Dimens.ICON_BOX_RADIUS_DP,
-            strokeColor = if (danger) 0xFFF2C5AE.toInt() else Colors.DIVIDER,
-            strokeDp = 1f,
+        background = TactileMotion.roundedRippleDrawable(
+            content = IndustrialTheme.roundedRectDrawable(
+                context = context,
+                fillColor = if (danger) 0xFFFFEFEA.toInt() else Colors.SANDSTONE_BG,
+                radiusDp = Dimens.ICON_BOX_RADIUS_DP,
+                strokeColor = if (danger) 0xFFF2C5AE.toInt() else Colors.DIVIDER,
+                strokeDp = 1f,
+            ),
+            radiusPx = dpF(context, Dimens.ICON_BOX_RADIUS_DP),
+            rippleColor = if (danger) 0x24DF3226 else 0x1A181C20,
         )
         if (enabled) {
             setOnClickListener { onClick() }
+            TactileMotion.attachTactilePress(this, pressTranslationDp = 1f, pressScale = 0.90f)
         }
     }
 

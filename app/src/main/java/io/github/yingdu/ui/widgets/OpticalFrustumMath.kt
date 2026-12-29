@@ -54,6 +54,8 @@ object OpticalFrustumMath {
 
     data class Levels(val distance: Int, val height: Int)
 
+    data class ContinuousLevels(val distance: Float, val height: Float)
+
     enum class DragTarget {
         NONE,
         DISTANCE_RAIL,
@@ -116,11 +118,23 @@ object OpticalFrustumMath {
     val botFrontRayEnd: Point = Point(RAY_FRONT_END_X, EY)
 
     /** 计算指定 `(distance, height)` 档位（自动限幅至 0..10）的 2D 透视投影。 */
-    fun project(distance: Int, height: Int): Projection {
-        val d = distance.coerceIn(MIN_LEVEL, MAX_LEVEL)
-        val h = height.coerceIn(MIN_LEVEL, MAX_LEVEL)
-        val tD = d / 10f
-        val tH = h / 10f
+    fun project(distance: Int, height: Int): Projection =
+        projectContinuous(
+            distance = distance.coerceIn(MIN_LEVEL, MAX_LEVEL).toFloat(),
+            height = height.coerceIn(MIN_LEVEL, MAX_LEVEL).toFloat(),
+        )
+
+    /**
+     * 连续浮点坐标投影（自动限幅至 `0f..10f`），用于 60/120fps 丝滑跟手拖拽与回弹过渡；
+     * 当入参为整数时，几何结果与 [project] 完全一致，严格保证视锥零越界。
+     */
+    fun projectContinuous(distance: Float, height: Float): Projection {
+        val dFloat = distance.coerceIn(MIN_LEVEL.toFloat(), MAX_LEVEL.toFloat())
+        val hFloat = height.coerceIn(MIN_LEVEL.toFloat(), MAX_LEVEL.toFloat())
+        val d = dFloat.roundToInt().coerceIn(MIN_LEVEL, MAX_LEVEL)
+        val h = hFloat.roundToInt().coerceIn(MIN_LEVEL, MAX_LEVEL)
+        val tD = dFloat / 10f
+        val tH = hFloat / 10f
 
         val tx = DIST_X0 + tD * (DIST_X1 - DIST_X0)
         val ty = HGT_Y0 - tH * (HGT_Y0 - HGT_Y1)
@@ -172,27 +186,42 @@ object OpticalFrustumMath {
         )
     }
 
-    /** 底部视距轨 X 坐标反解为距离档位 0..10。 */
-    fun distanceFromRailX(x: Float): Int =
+    /** 底部视距轨 X 坐标连续反解为 `0f..10f`。 */
+    fun continuousDistanceFromRailX(x: Float): Float =
         (((x - DIST_X0) / (DIST_X1 - DIST_X0)) * 10f)
-            .roundToInt()
-            .coerceIn(MIN_LEVEL, MAX_LEVEL)
+            .coerceIn(MIN_LEVEL.toFloat(), MAX_LEVEL.toFloat())
 
-    /** 右侧高度轨 Y 坐标反解为高度档位 0..10。 */
-    fun heightFromRailY(y: Float): Int =
+    /** 右侧高度轨 Y 坐标连续反解为 `0f..10f`。 */
+    fun continuousHeightFromRailY(y: Float): Float =
         (((HGT_Y0 - y) / (HGT_Y0 - HGT_Y1)) * 10f)
-            .roundToInt()
-            .coerceIn(MIN_LEVEL, MAX_LEVEL)
+            .coerceIn(MIN_LEVEL.toFloat(), MAX_LEVEL.toFloat())
 
-    /** 直接拖拽虚像屏时，由画布逻辑坐标 `(x, y)` 同步反解 `(distance, height)` 档位 0..10。 */
-    fun levelsFromPlanePoint(x: Float, y: Float): Levels {
+    /** 直接拖拽虚像屏时，由画布逻辑坐标 `(x, y)` 连续反解浮点 `(distance, height)`。 */
+    fun continuousLevelsFromPlanePoint(x: Float, y: Float): ContinuousLevels {
         val targetX = EX + (x - EX) / CENTER_X_FACTOR
-        val dist = distanceFromRailX(targetX)
+        val dist = continuousDistanceFromRailX(targetX)
         val dxEye = (x - EX).coerceAtLeast(40f)
         val slope = (EY - y) / dxEye
         val tH = ((slope - CENTER_SLOPE_MIN) / (CENTER_SLOPE_MAX - CENTER_SLOPE_MIN)).coerceIn(0f, 1f)
-        val hgt = (tH * 10f).roundToInt().coerceIn(MIN_LEVEL, MAX_LEVEL)
-        return Levels(distance = dist, height = hgt)
+        val hgt = (tH * 10f).coerceIn(MIN_LEVEL.toFloat(), MAX_LEVEL.toFloat())
+        return ContinuousLevels(distance = dist, height = hgt)
+    }
+
+    /** 底部视距轨 X 坐标反解为距离档位 0..10。 */
+    fun distanceFromRailX(x: Float): Int =
+        continuousDistanceFromRailX(x).roundToInt().coerceIn(MIN_LEVEL, MAX_LEVEL)
+
+    /** 右侧高度轨 Y 坐标反解为高度档位 0..10。 */
+    fun heightFromRailY(y: Float): Int =
+        continuousHeightFromRailY(y).roundToInt().coerceIn(MIN_LEVEL, MAX_LEVEL)
+
+    /** 直接拖拽虚像屏时，由画布逻辑坐标 `(x, y)` 同步反解 `(distance, height)` 档位 0..10。 */
+    fun levelsFromPlanePoint(x: Float, y: Float): Levels {
+        val cont = continuousLevelsFromPlanePoint(x, y)
+        return Levels(
+            distance = cont.distance.roundToInt().coerceIn(MIN_LEVEL, MAX_LEVEL),
+            height = cont.height.roundToInt().coerceIn(MIN_LEVEL, MAX_LEVEL),
+        )
     }
 
     /** 根据当前投影判定逻辑坐标 `(x, y)` 命中的交互目标（优先拇指/轨道，其次虚像屏）。 */

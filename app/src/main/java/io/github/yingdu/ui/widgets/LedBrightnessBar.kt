@@ -1,7 +1,9 @@
 package io.github.yingdu.ui.widgets
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.os.Handler
@@ -19,10 +21,14 @@ import io.github.yingdu.ui.state.UiStateMapper
 import io.github.yingdu.ui.theme.IndustrialTheme
 import io.github.yingdu.ui.theme.IndustrialTheme.Colors
 import io.github.yingdu.ui.theme.IndustrialTheme.Dimens
+import io.github.yingdu.ui.theme.IndustrialTheme.HardwareIcon
 import io.github.yingdu.ui.theme.IndustrialTheme.SystemIcon
 import io.github.yingdu.ui.theme.IndustrialTheme.Type
 import io.github.yingdu.ui.theme.IndustrialTheme.dp
 import io.github.yingdu.ui.theme.IndustrialTheme.dpF
+import io.github.yingdu.ui.theme.TactileMotion
+import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
@@ -104,7 +110,8 @@ internal class BrightnessDragController(
 /**
  * 16 格实体分段 LED 亮度条：
  * - 1–12 格为工业信号橙 `#FF6B35`，13–16 格为波导高亮绿 `#46FF9A`；
- * - 支持直接点按与左右手指滑动 60fps 跟手；
+ * - 整条容器均支持宽容触控，支持直接点按与左右手指丝滑连续拖动，切档带细微刻度震动反馈；
+ * - 自动亮度开启并同步环境光时，LED 灯格与读数顺滑过渡追随，左侧图标进入自动暖色指示；
  * - 拖动按 120ms 节流、松手确保最终档位下发，配合上层 `PendingControlState` 实现设备回报收敛；
  * - 未连接或设备尚未回报亮度时，灯格全灭且右侧显示 `--`。
  */
@@ -114,12 +121,16 @@ class LedBrightnessBar(context: Context) : LinearLayout(context) {
     var onBrightnessCommit: ((level: Int, isFinal: Boolean, shouldWrite: Boolean) -> Unit)? = null
     var onDisabledInteraction: (() -> Unit)? = null
 
+    val isDragging: Boolean get() = dragController.isDragging
+
     private val sunIcon = SunIconView(context)
     private val ledStrip = LedStripView(context)
     private val valueLabel = TextView(context)
 
     private val dragController = BrightnessDragController()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var lastHapticLevel: Int? = null
+
     private var currentUi = BrightnessUi(
         enabled = false,
         level = null,
@@ -127,6 +138,7 @@ class LedBrightnessBar(context: Context) : LinearLayout(context) {
         displayText = UiStateMapper.UNKNOWN_DIGITS,
         detailText = UiStateMapper.UNKNOWN,
         pending = false,
+        isAutoActive = false,
     )
 
     private val throttleRunnable = object : Runnable {
@@ -148,6 +160,7 @@ class LedBrightnessBar(context: Context) : LinearLayout(context) {
     init {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = dp(context, 38f)
         background = IndustrialTheme.roundedRectDrawable(
             context = context,
             fillColor = Colors.CHARCOAL_DEEP,
@@ -155,18 +168,18 @@ class LedBrightnessBar(context: Context) : LinearLayout(context) {
             strokeColor = Colors.CHARCOAL_BORDER,
             strokeDp = 1f,
         )
-        setPadding(dp(context, 9f), dp(context, 4f), dp(context, 9f), dp(context, 4f))
+        setPadding(dp(context, 10f), dp(context, 5f), dp(context, 10f), dp(context, 5f))
 
         addView(
             sunIcon,
-            LayoutParams(dp(context, 14f), dp(context, 14f)).apply {
+            LayoutParams(dp(context, 16f), dp(context, 16f)).apply {
                 marginEnd = dp(context, 8f)
             },
         )
 
         addView(
             ledStrip,
-            LayoutParams(0, dp(context, 24f), 1f).apply {
+            LayoutParams(0, dp(context, 28f), 1f).apply {
                 marginEnd = dp(context, 8f)
             },
         )
@@ -175,128 +188,261 @@ class LedBrightnessBar(context: Context) : LinearLayout(context) {
             typeface = Type.MONO_BOLD
             setTextSize(TypedValue.COMPLEX_UNIT_SP, Type.MONO_BADGE_SP)
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            minWidth = dp(context, 22f)
+            minWidth = dp(context, 24f)
             maxLines = 1
             includeFontPadding = false
         }
         addView(valueLabel, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
 
-        applyVisualState()
+        applyVisualState(animate = false)
     }
 
     fun render(ui: BrightnessUi) {
+        val prevEnabled = currentUi.enabled
+        val prevLevel = currentUi.level
         currentUi = ui
         if (!ui.enabled && dragController.isDragging) {
             cancelDrag()
         }
-        applyVisualState()
+        val shouldAnimate = prevEnabled && ui.enabled && !dragController.isDragging && prevLevel != ui.level
+        applyVisualState(animate = shouldAnimate)
     }
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean = true
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!currentUi.enabled) {
+            if (event.actionMasked == MotionEvent.ACTION_UP) {
+                onDisabledInteraction?.invoke()
+                performClick()
+            }
+            return true
+        }
+
+        val stripLeft = ledStrip.left.toFloat()
+        val stripWidth = ledStrip.width.toFloat().coerceAtLeast(1f)
+        val fraction = ((event.x - stripLeft) / stripWidth).coerceIn(0f, 1f)
+        val continuousLevel = fraction * BrightnessDragController.MAX_LEVEL
+        val level = BrightnessDragController.levelFromFraction(fraction)
+        val now = SystemClock.uptimeMillis()
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                mainHandler.removeCallbacks(throttleRunnable)
+                val delay = dragController.onDown(level, now)
+                lastHapticLevel = level
+                TactileMotion.performDetentTick(this)
+                mainHandler.postDelayed(throttleRunnable, delay)
+                ledStrip.setDragging(true, continuousLevel)
+                applyVisualState(animate = false)
+                return true
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                val toSend = dragController.onMove(level, now)
+                if (lastHapticLevel != level) {
+                    lastHapticLevel = level
+                    TactileMotion.performDetentTick(this)
+                }
+                ledStrip.setDragging(true, continuousLevel)
+                applyVisualState(animate = false)
+                if (toSend != null) {
+                    onBrightnessCommit?.invoke(toSend, false, true)
+                }
+                return true
+            }
+
+            MotionEvent.ACTION_UP -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
+                mainHandler.removeCallbacks(throttleRunnable)
+                val committed = dragController.onUp()
+                lastHapticLevel = null
+                if (committed != null) {
+                    val (finalLevel, shouldWrite) = committed
+                    currentUi = currentUi.copy(
+                        level = finalLevel,
+                        displayText = finalLevel.toString().padStart(2, '0'),
+                        detailText = finalLevel.toString(),
+                        pending = true,
+                        isAutoActive = false,
+                    )
+                    ledStrip.settleToLevel(finalLevel)
+                    applyVisualState(animate = false)
+                    onBrightnessCommit?.invoke(finalLevel, true, shouldWrite)
+                } else {
+                    ledStrip.setDragging(false, currentUi.level?.toFloat())
+                }
+                performClick()
+                return true
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                cancelDrag()
+                applyVisualState(animate = true)
+                return true
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    override fun performClick(): Boolean = super.performClick()
 
     override fun onDetachedFromWindow() {
         cancelDrag()
+        ledStrip.stopAnimators()
+        sunIcon.stopAnimators()
         super.onDetachedFromWindow()
     }
 
     private fun cancelDrag() {
         mainHandler.removeCallbacks(throttleRunnable)
         dragController.cancel()
+        lastHapticLevel = null
+        ledStrip.setDragging(false, currentUi.level?.toFloat())
         parent?.requestDisallowInterceptTouchEvent(false)
     }
 
-    private fun applyVisualState() {
+    private fun applyVisualState(animate: Boolean) {
+        val dragging = dragController.isDragging
         val effectiveLevel = if (currentUi.enabled) {
             dragController.draggingLevel ?: currentUi.level
         } else {
             null
         }
-        ledStrip.setDisplayState(enabled = currentUi.enabled, litCount = effectiveLevel)
+        val autoMode = currentUi.enabled && currentUi.isAutoActive && !dragging
+        if (!dragging) {
+            ledStrip.setTargetLevel(
+                enabled = currentUi.enabled,
+                targetLevel = effectiveLevel,
+                animate = animate,
+            )
+        }
+        sunIcon.setState(enabled = currentUi.enabled, autoActive = autoMode)
         valueLabel.text = effectiveLevel?.toString()?.padStart(2, '0') ?: UiStateMapper.UNKNOWN_DIGITS
-        valueLabel.setTextColor(if (currentUi.enabled) Colors.INK_ON_DARK else Colors.KEY_OFF_TEXT)
-        sunIcon.alpha = if (currentUi.enabled) 1f else 0.45f
-        contentDescription = if (effectiveLevel != null) {
-            "亮度调节条，当前 $effectiveLevel 档，共 16 档"
-        } else {
-            "亮度调节条，当前未知或未连接"
+        valueLabel.setTextColor(
+            when {
+                !currentUi.enabled -> Colors.KEY_OFF_TEXT
+                autoMode -> Colors.AUTO_BRI_ON_BG
+                else -> Colors.INK_ON_DARK
+            },
+        )
+        contentDescription = when {
+            effectiveLevel == null -> "亮度调节条，当前未知或未连接"
+            autoMode -> "亮度调节条，自动亮度同步中，当前 $effectiveLevel 档，共 16 档"
+            else -> "亮度调节条，当前 $effectiveLevel 档，共 16 档"
         }
     }
 
     private inner class LedStripView(context: Context) : View(context) {
         private var barEnabled: Boolean = false
-        private var litCount: Int? = null
+        private var hasKnownLevel: Boolean = false
+        private var animatedLevel: Float = 0f
+        private var targetLevel: Float = 0f
+        private var activeDrag: Boolean = false
+        private var dragEmphasis: Float = 0f
+
+        private var levelAnimator: ValueAnimator? = null
+        private var emphasisAnimator: ValueAnimator? = null
 
         private val cellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val rect = RectF()
         private val glowRect = RectF()
 
-        fun setDisplayState(enabled: Boolean, litCount: Int?) {
-            if (barEnabled == enabled && this.litCount == litCount) return
-            barEnabled = enabled
-            this.litCount = litCount
+        fun setDragging(dragging: Boolean, continuousLevel: Float?) {
+            val changed = activeDrag != dragging
+            activeDrag = dragging
+            if (dragging && continuousLevel != null) {
+                levelAnimator?.cancel()
+                barEnabled = true
+                hasKnownLevel = true
+                val clamped = continuousLevel.coerceIn(0f, BrightnessDragController.MAX_LEVEL.toFloat())
+                animatedLevel = clamped
+                targetLevel = clamped
+            }
+            if (changed) {
+                animateEmphasis(if (dragging) 1f else 0f)
+            }
             invalidate()
         }
 
-        override fun onTouchEvent(event: MotionEvent): Boolean {
-            if (!currentUi.enabled) {
-                if (event.actionMasked == MotionEvent.ACTION_UP) {
-                    onDisabledInteraction?.invoke()
-                }
-                return true
-            }
-
-            val fraction = if (width > 0) event.x / width.toFloat() else 0f
-            val level = BrightnessDragController.levelFromFraction(fraction)
-            val now = SystemClock.uptimeMillis()
-
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    parent?.requestDisallowInterceptTouchEvent(true)
-                    mainHandler.removeCallbacks(throttleRunnable)
-                    val delay = dragController.onDown(level, now)
-                    mainHandler.postDelayed(throttleRunnable, delay)
-                    applyVisualState()
-                    return true
-                }
-
-                MotionEvent.ACTION_MOVE -> {
-                    val toSend = dragController.onMove(level, now)
-                    applyVisualState()
-                    if (toSend != null) {
-                        onBrightnessCommit?.invoke(toSend, false, true)
-                    }
-                    return true
-                }
-
-                MotionEvent.ACTION_UP -> {
-                    parent?.requestDisallowInterceptTouchEvent(false)
-                    mainHandler.removeCallbacks(throttleRunnable)
-                    val committed = dragController.onUp()
-                    if (committed != null) {
-                        val (finalLevel, shouldWrite) = committed
-                        // 立即以最终值刷新视觉，随后回调由上层写入 PendingControlState 无缝承接
-                        currentUi = currentUi.copy(
-                            level = finalLevel,
-                            displayText = finalLevel.toString().padStart(2, '0'),
-                            detailText = finalLevel.toString(),
-                            pending = true,
-                        )
-                        applyVisualState()
-                        onBrightnessCommit?.invoke(finalLevel, true, shouldWrite)
-                    }
-                    performClick()
-                    return true
-                }
-
-                MotionEvent.ACTION_CANCEL -> {
-                    cancelDrag()
-                    applyVisualState()
-                    return true
-                }
-            }
-            return super.onTouchEvent(event)
+        fun settleToLevel(finalLevel: Int) {
+            activeDrag = false
+            animateEmphasis(0f)
+            setTargetLevel(enabled = true, targetLevel = finalLevel, animate = true, durationMs = 170L)
         }
 
-        override fun performClick(): Boolean = super.performClick()
+        fun setTargetLevel(
+            enabled: Boolean,
+            targetLevel: Int?,
+            animate: Boolean,
+            durationMs: Long = 340L,
+        ) {
+            barEnabled = enabled
+            val known = enabled && targetLevel != null
+            val nextTarget = if (known) targetLevel.toFloat() else 0f
+            val wasKnown = hasKnownLevel
+            hasKnownLevel = known
+
+            if (!known) {
+                levelAnimator?.cancel()
+                animatedLevel = 0f
+                this.targetLevel = 0f
+                invalidate()
+                return
+            }
+
+            if (wasKnown && abs(this.targetLevel - nextTarget) < 0.001f) {
+                if (levelAnimator?.isRunning == true || abs(animatedLevel - nextTarget) < 0.001f) {
+                    return
+                }
+            }
+
+            this.targetLevel = nextTarget
+            levelAnimator?.cancel()
+            if (!animate || !wasKnown || !TactileMotion.animationsEnabled()) {
+                animatedLevel = nextTarget
+                invalidate()
+                return
+            }
+
+            val start = animatedLevel
+            val span = abs(nextTarget - start)
+            val adaptiveDuration = (durationMs * (0.65f + (span / 16f) * 0.65f)).roundToInt().toLong()
+            levelAnimator = ValueAnimator.ofFloat(start, nextTarget).apply {
+                duration = adaptiveDuration
+                interpolator = TactileMotion.EASE_OUT_EXPO
+                addUpdateListener { anim ->
+                    animatedLevel = anim.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+        }
+
+        private fun animateEmphasis(target: Float) {
+            emphasisAnimator?.cancel()
+            if (!TactileMotion.animationsEnabled()) {
+                dragEmphasis = target
+                invalidate()
+                return
+            }
+            emphasisAnimator = ValueAnimator.ofFloat(dragEmphasis, target).apply {
+                duration = if (target > 0.5f) 110L else 180L
+                interpolator = TactileMotion.EASE_OUT_EXPO
+                addUpdateListener { anim ->
+                    dragEmphasis = anim.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+        }
+
+        fun stopAnimators() {
+            levelAnimator?.cancel()
+            emphasisAnimator?.cancel()
+        }
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
@@ -307,18 +453,35 @@ class LedBrightnessBar(context: Context) : LinearLayout(context) {
             val totalSegments = BrightnessDragController.MAX_LEVEL
             val gap = dpF(context, 3f)
             val segW = ((w - gap * (totalSegments - 1)) / totalSegments).coerceAtLeast(2f)
-            val segH = dpF(context, 13f).coerceAtMost(h)
-            val top = (h - segH) / 2f
+            val baseSegH = dpF(context, 13f).coerceAtMost(h)
             val radius = dpF(context, 2f)
-            val glowExpand = dpF(context, 1.3f)
-            val lit = if (barEnabled) (litCount ?: 0) else 0
+            val glowExpand = dpF(context, 1.5f)
+            val level = if (barEnabled && hasKnownLevel) animatedLevel else 0f
+            val leadIndex = (floor(level - 0.001f).toInt()).coerceIn(0, totalSegments - 1)
 
             for (i in 0 until totalSegments) {
                 val left = i * (segW + gap)
-                val isLit = barEnabled && litCount != null && i < lit
+                val fillFraction = if (barEnabled && hasKnownLevel) {
+                    (level - i).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
                 val isHigh = i >= 12 // 13..16 格高亮绿
-                if (isLit) {
-                    glowPaint.color = if (isHigh) 0x4546FF9A else 0x3DFF6B35
+                val litColor = if (isHigh) Colors.LED_GREEN else Colors.LED_ORANGE
+                val extraH = if (dragEmphasis > 0.01f && fillFraction > 0.01f && i == leadIndex) {
+                    dpF(context, 2.4f) * dragEmphasis
+                } else {
+                    0f
+                }
+                val segH = (baseSegH + extraH).coerceAtMost(h - dpF(context, 2f))
+                val top = (h - segH) / 2f
+
+                if (fillFraction > 0.02f) {
+                    val baseGlowAlpha = if (isHigh) 0x48 else 0x40
+                    val glowAlpha = (baseGlowAlpha * fillFraction * (1f + 0.35f * dragEmphasis))
+                        .roundToInt()
+                        .coerceIn(0, 140)
+                    glowPaint.color = (glowAlpha shl 24) or (litColor and 0x00FFFFFF)
                     glowRect.set(
                         left - glowExpand,
                         top - glowExpand,
@@ -326,7 +489,7 @@ class LedBrightnessBar(context: Context) : LinearLayout(context) {
                         top + segH + glowExpand,
                     )
                     canvas.drawRoundRect(glowRect, radius + glowExpand, radius + glowExpand, glowPaint)
-                    cellPaint.color = if (isHigh) Colors.LED_GREEN else Colors.LED_ORANGE
+                    cellPaint.color = TactileMotion.lerpColor(Colors.LED_OFF, litColor, fillFraction)
                 } else {
                     cellPaint.color = Colors.LED_OFF
                 }
@@ -336,13 +499,51 @@ class LedBrightnessBar(context: Context) : LinearLayout(context) {
         }
     }
 
+    /** 左侧亮度图标：手动模式为冷灰太阳，自动亮度同步中平滑转为暖米白 `☀A`。 */
     private class SunIconView(context: Context) : View(context) {
         private val bounds = RectF()
+        private var barEnabled = false
+        private var autoMode = false
+        private var autoProgress = 0f
+        private var animator: ValueAnimator? = null
+
+        fun setState(enabled: Boolean, autoActive: Boolean) {
+            val changed = barEnabled != enabled || autoMode != autoActive
+            if (!changed) return
+            barEnabled = enabled
+            autoMode = autoActive
+            val target = if (enabled && autoActive) 1f else 0f
+            animator?.cancel()
+            if (!TactileMotion.animationsEnabled()) {
+                autoProgress = target
+                invalidate()
+                return
+            }
+            animator = ValueAnimator.ofFloat(autoProgress, target).apply {
+                duration = TactileMotion.STATE_MORPH_MS
+                interpolator = TactileMotion.EASE_OUT_EXPO
+                addUpdateListener { anim ->
+                    autoProgress = anim.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+        }
+
+        fun stopAnimators() {
+            animator?.cancel()
+        }
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             bounds.set(0f, 0f, width.toFloat(), height.toFloat())
-            IndustrialTheme.drawSystemIcon(canvas, bounds, SystemIcon.SUN_SMALL, 0xFF9AA4AC.toInt())
+            val baseColor = if (barEnabled) 0xFF9AA4AC.toInt() else 0xFF4A525A.toInt()
+            val color = TactileMotion.lerpColor(baseColor, Colors.AUTO_BRI_ON_BG, autoProgress)
+            if (autoProgress > 0.5f) {
+                IndustrialTheme.drawHardwareIcon(canvas, bounds, HardwareIcon.AUTO_BRIGHTNESS, color)
+            } else {
+                IndustrialTheme.drawSystemIcon(canvas, bounds, SystemIcon.SUN_SMALL, color)
+            }
         }
     }
 }

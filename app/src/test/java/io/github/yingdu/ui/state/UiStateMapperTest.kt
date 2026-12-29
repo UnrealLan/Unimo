@@ -221,4 +221,46 @@ class UiStateMapperTest {
         store.recordPopup(accepted = true)
         assertEquals("POPUP · OK", store.entries.first().message)
     }
+
+    @Test
+    fun autoBrightnessSyncsHudBarAndRespectsManualOverrideAndFallback() {
+        val base = GlassesSnapshot(
+            state = LinkState.READY,
+            brightness = 5,
+            autoBrightness = 13,
+            settings = mapOf(GlassesSetting.AUTO_BRIGHTNESS to true),
+        )
+
+        // 1. 开启自动亮度且无手动覆盖：亮度条实时同步 autoBrightness
+        val synced = UiStateMapper.map(base, preferAutoBrightness = true)
+        assertEquals(13, synced.brightness.level)
+        assertEquals("13", synced.brightness.displayText)
+        assertEquals("13", synced.brightness.detailText)
+        assertTrue(synced.brightness.isAutoActive)
+
+        // 2. 开启自动亮度但尚未收到环境光上报：平稳回退到已知 brightness，不闪成 "--"
+        val waitingAuto = UiStateMapper.map(base.copy(autoBrightness = null), preferAutoBrightness = true)
+        assertEquals(5, waitingAuto.brightness.level)
+        assertEquals("05", waitingAuto.brightness.displayText)
+        assertTrue(waitingAuto.brightness.isAutoActive)
+
+        // 3. 在途手动写命令优先于 autoBrightness
+        val pendingManual = PendingControlState.EMPTY.withBrightness(level = 9, nowMs = 1_000L)
+        val inFlight = UiStateMapper.map(base, pending = pendingManual, nowMs = 1_500L, preferAutoBrightness = true)
+        assertEquals(9, inFlight.brightness.level)
+        assertTrue(inFlight.brightness.pending)
+
+        // 4. 手动覆盖期间（preferAutoBrightness = false）：使用 brightness 而不回弹到旧 autoBrightness
+        val overridden = UiStateMapper.map(base.copy(brightness = 9), preferAutoBrightness = false)
+        assertEquals(9, overridden.brightness.level)
+        assertFalse(overridden.brightness.isAutoActive)
+
+        // 5. 关闭自动亮度：忽略残留 autoBrightness，回归手动 brightness
+        val autoOff = UiStateMapper.map(
+            base.copy(settings = mapOf(GlassesSetting.AUTO_BRIGHTNESS to false)),
+            preferAutoBrightness = true,
+        )
+        assertEquals(5, autoOff.brightness.level)
+        assertFalse(autoOff.brightness.isAutoActive)
+    }
 }

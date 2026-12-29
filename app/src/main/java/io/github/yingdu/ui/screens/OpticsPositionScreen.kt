@@ -20,6 +20,7 @@ import io.github.yingdu.ui.theme.IndustrialTheme.Colors
 import io.github.yingdu.ui.theme.IndustrialTheme.Dimens
 import io.github.yingdu.ui.theme.IndustrialTheme.Type
 import io.github.yingdu.ui.theme.IndustrialTheme.dp
+import io.github.yingdu.ui.theme.TactileMotion
 import io.github.yingdu.ui.widgets.OpticalFrustumView
 
 /**
@@ -148,6 +149,8 @@ class OpticsPositionScreen(context: Context) : LinearLayout(context) {
         val scrollView = ScrollView(context).apply {
             isVerticalScrollBarEnabled = false
             isFillViewport = true
+            clipToPadding = false
+            clipChildren = false
             addView(body, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         addView(scrollView, LayoutParams(MATCH_PARENT, 0, 1f))
@@ -157,7 +160,12 @@ class OpticsPositionScreen(context: Context) : LinearLayout(context) {
 
     fun render(ui: OpticsUi) {
         currentUi = ui
-        frustumCard.alpha = if (ui.enabled) 1f else 0.56f
+        val targetAlpha = if (ui.enabled) 1f else 0.56f
+        if (TactileMotion.animationsEnabled() && frustumCard.alpha != targetAlpha) {
+            frustumCard.animate().alpha(targetAlpha).setDuration(180L).setInterpolator(TactileMotion.EASE_OUT_EXPO).start()
+        } else {
+            frustumCard.alpha = targetAlpha
+        }
         frustumView.render(ui)
         updateReadouts(
             enabled = ui.enabled,

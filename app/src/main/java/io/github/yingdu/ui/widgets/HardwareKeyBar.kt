@@ -1,8 +1,12 @@
 package io.github.yingdu.ui.widgets
 
+import android.animation.ValueAnimator
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.RectF
+import android.view.MotionEvent
 import android.view.View
 import android.widget.LinearLayout
 import io.github.yingdu.ui.state.HardwareKeyUi
@@ -13,6 +17,8 @@ import io.github.yingdu.ui.theme.IndustrialTheme.Dimens
 import io.github.yingdu.ui.theme.IndustrialTheme.HardwareIcon
 import io.github.yingdu.ui.theme.IndustrialTheme.dp
 import io.github.yingdu.ui.theme.IndustrialTheme.dpF
+import io.github.yingdu.ui.theme.TactileMotion
+import kotlin.math.roundToInt
 
 /**
  * HUD 底部四枚纯图标圆柱硬件键（严禁添加任何额外 LED 状态点）：
@@ -63,7 +69,9 @@ class HardwareKeyBar(context: Context) : LinearLayout(context) {
 
     init {
         orientation = HORIZONTAL
-        val keyHeight = dp(context, 39f) // 36dp 键面 + 3dp 实体底影
+        clipChildren = false
+        clipToPadding = false
+        val keyHeight = dp(context, 41f) // 38dp 键面 + 3dp 实体底影
         val gap = dp(context, 8f)
 
         autoKey.setOnClickListener { onAutoBrightnessClick?.invoke() }
@@ -113,7 +121,11 @@ class HardwareKeyBar(context: Context) : LinearLayout(context) {
             else -> "$name，状态未知"
         }
 
-    /** 单个纯图标圆柱键（无额外状态点，状态完全由键体点亮/暗灰凹陷表达）。 */
+    /**
+     * 单个纯图标圆柱键（无额外状态点，状态完全由键体点亮/暗灰凹陷表达）：
+     * - 平滑渐变键体色、实体底影色与图标色；
+     * - 按压时实体键帽顺滑下沉入底影并带弹性回弹与轻触觉震动。
+     */
     private class CylindricalKeyView(
         context: Context,
         private val icon: HardwareIcon,
@@ -123,10 +135,24 @@ class HardwareKeyBar(context: Context) : LinearLayout(context) {
         private val litIconColor: Int,
     ) : View(context) {
 
+        private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val facePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = dpF(context, 1f)
+        }
+        private val shadowRect = RectF()
+        private val faceRect = RectF()
         private val iconBounds = RectF()
-        private var lastLit: Boolean? = null
-        private var currentLit: Boolean = false
-        private var showMicSlash: Boolean = true
+
+        private var initialized = false
+        private var targetLit = false
+        private var litProgress = 0f
+        private var pressProgress = 0f
+        private var showMicSlash = true
+
+        private var litAnimator: ValueAnimator? = null
+        private var pressAnimator: ValueAnimator? = null
 
         init {
             isClickable = true
@@ -135,31 +161,90 @@ class HardwareKeyBar(context: Context) : LinearLayout(context) {
 
         fun render(key: HardwareKeyUi, micSlash: Boolean, description: String) {
             isEnabled = key.enabled
-            alpha = if (key.enabled) 1f else 0.34f
+            val targetAlpha = if (key.enabled) 1f else 0.34f
+            if (!initialized || !TactileMotion.animationsEnabled()) {
+                alpha = targetAlpha
+            } else if (alpha != targetAlpha) {
+                animate().alpha(targetAlpha).setDuration(180L).setInterpolator(TactileMotion.EASE_OUT_EXPO).start()
+            }
             contentDescription = description
+            showMicSlash = micSlash
 
             val visualLit = key.enabled && key.lit
-            if (lastLit != visualLit) {
-                lastLit = visualLit
-                currentLit = visualLit
-                background = IndustrialTheme.tactileButtonDrawable(
-                    context = context,
-                    fillColor = if (visualLit) litBg else Colors.KEY_OFF_BG,
-                    shadowColor = if (visualLit) litShadow else Colors.KEY_OFF_SHADOW,
-                    radiusDp = Dimens.PILL_RADIUS_DP,
-                    shadowOffsetDp = Dimens.SHADOW_KEY_DP,
-                    pressOffsetDp = 2f,
-                )
+            if (!initialized) {
+                initialized = true
+                targetLit = visualLit
+                litProgress = if (visualLit) 1f else 0f
+                invalidate()
+                return
             }
-            if (showMicSlash != micSlash) {
-                showMicSlash = micSlash
+
+            if (targetLit != visualLit) {
+                targetLit = visualLit
+                animateLit(if (visualLit) 1f else 0f)
+            } else {
+                invalidate()
             }
-            invalidate()
         }
 
-        override fun drawableStateChanged() {
-            super.drawableStateChanged()
-            invalidate()
+        private fun animateLit(target: Float) {
+            litAnimator?.cancel()
+            if (!TactileMotion.animationsEnabled()) {
+                litProgress = target
+                invalidate()
+                return
+            }
+            litAnimator = ValueAnimator.ofFloat(litProgress, target).apply {
+                duration = TactileMotion.STATE_MORPH_MS
+                interpolator = TactileMotion.EASE_OUT_EXPO
+                addUpdateListener { anim ->
+                    litProgress = anim.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+        }
+
+        private fun animatePress(down: Boolean) {
+            val target = if (down) 1f else 0f
+            pressAnimator?.cancel()
+            if (!TactileMotion.animationsEnabled()) {
+                pressProgress = target
+                invalidate()
+                return
+            }
+            pressAnimator = ValueAnimator.ofFloat(pressProgress, target).apply {
+                duration = if (down) TactileMotion.PRESS_DOWN_MS else TactileMotion.PRESS_UP_MS
+                interpolator = if (down) TactileMotion.EASE_OUT_EXPO else TactileMotion.SPRING_RELEASE
+                addUpdateListener { anim ->
+                    pressProgress = anim.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (isEnabled) {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        TactileMotion.performKeyTap(this)
+                        animatePress(true)
+                    }
+
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        animatePress(false)
+                    }
+                }
+            }
+            return super.onTouchEvent(event)
+        }
+
+        override fun onDetachedFromWindow() {
+            litAnimator?.cancel()
+            pressAnimator?.cancel()
+            super.onDetachedFromWindow()
         }
 
         override fun onDraw(canvas: Canvas) {
@@ -167,13 +252,43 @@ class HardwareKeyBar(context: Context) : LinearLayout(context) {
             val w = width.toFloat()
             val h = height.toFloat()
             if (w <= 0f || h <= 0f) return
+
             val shadowPx = dpF(context, Dimens.SHADOW_KEY_DP)
-            val pressShift = if (isPressed && isEnabled) dpF(context, 2f) else 0f
+            val travelPx = dpF(context, 2.2f) * pressProgress.coerceIn(0f, 1.15f)
+            val faceH = (h - shadowPx).coerceAtLeast(1f)
+            val radius = faceH / 2f
+
+            // 1. 实体圆柱底影
+            shadowPaint.color = TactileMotion.lerpColor(Colors.KEY_OFF_SHADOW, litShadow, litProgress)
+            shadowRect.set(0f, shadowPx, w, h)
+            canvas.drawRoundRect(shadowRect, radius, radius, shadowPaint)
+
+            // 2. 实体键帽（按压时整体顺滑下沉入底影）
+            val insetX = dpF(context, 0.4f) * pressProgress.coerceIn(0f, 1f)
+            facePaint.color = TactileMotion.lerpColor(Colors.KEY_OFF_BG, litBg, litProgress)
+            faceRect.set(insetX, travelPx, w - insetX, faceH + travelPx)
+            canvas.drawRoundRect(faceRect, radius, radius, facePaint)
+
+            // 3. 极克制的键帽高光细边（强化精密冲压质感）
+            val rimAlpha = (18 + 26 * litProgress).roundToInt().coerceIn(0, 64)
+            rimPaint.color = (rimAlpha shl 24) or 0x00FFFFFF
+            val halfStroke = rimPaint.strokeWidth / 2f
+            canvas.drawRoundRect(
+                faceRect.left + halfStroke,
+                faceRect.top + halfStroke,
+                faceRect.right - halfStroke,
+                faceRect.bottom - halfStroke,
+                radius,
+                radius,
+                rimPaint,
+            )
+
+            // 4. 居中矢量图标随键帽同步下沉与变色
             val size = dpF(context, iconSizeDp)
             val cx = w / 2f
-            val cy = (h - shadowPx) / 2f + pressShift
+            val cy = faceRect.centerY()
             iconBounds.set(cx - size / 2f, cy - size / 2f, cx + size / 2f, cy + size / 2f)
-            val tint = if (currentLit) litIconColor else Colors.KEY_OFF_TEXT
+            val tint = TactileMotion.lerpColor(Colors.KEY_OFF_TEXT, litIconColor, litProgress)
             IndustrialTheme.drawHardwareIcon(
                 canvas = canvas,
                 bounds = iconBounds,

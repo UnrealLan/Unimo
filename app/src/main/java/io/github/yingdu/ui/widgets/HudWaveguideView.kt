@@ -1,5 +1,6 @@
 package io.github.yingdu.ui.widgets
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -32,6 +33,8 @@ import io.github.yingdu.ui.theme.IndustrialTheme.Dimens
 import io.github.yingdu.ui.theme.IndustrialTheme.Type
 import io.github.yingdu.ui.theme.IndustrialTheme.dp
 import io.github.yingdu.ui.theme.IndustrialTheme.dpF
+import io.github.yingdu.ui.theme.TactileMotion
+import kotlin.math.roundToInt
 
 /**
  * 严格锁定 452:170 比例的波导绿光 HUD 镜像视窗：
@@ -66,6 +69,7 @@ class HudWaveguideView(context: Context) : FrameLayout(context) {
             )
             visibility = GONE
             setOnClickListener { onQuitClick?.invoke() }
+            TactileMotion.attachTactilePress(this, pressTranslationDp = 1f, pressScale = 0.94f)
         }
         addView(
             quitPill,
@@ -88,10 +92,15 @@ class HudWaveguideView(context: Context) : FrameLayout(context) {
     }
 
     fun render(ui: UnimoUiState, preview: HudPreview, activeTitle: String?) {
-        quitPill.visibility = if (ui.hudQuit.visible) VISIBLE else GONE
         quitPill.text = ui.hudQuit.label
         quitPill.contentDescription = if (ui.hudQuit.isCancelResend) "取消重发" else "退出眼镜显示"
+        TactileMotion.animatePillVisibility(quitPill, ui.hudQuit.visible)
         surface.update(ui, preview, activeTitle)
+    }
+
+    override fun onDetachedFromWindow() {
+        surface.stopAnimators()
+        super.onDetachedFromWindow()
     }
 
     private class WaveguideSurfaceView(context: Context) : View(context) {
@@ -102,6 +111,14 @@ class HudWaveguideView(context: Context) : FrameLayout(context) {
         private var mirrorBitmap: Bitmap? = null
         private var decodedPixels: IntArray? = null
         private var lastDecodedBytes: ByteArray? = null
+
+        private var litInitialized = false
+        private var targetLit = false
+        private var litProgress = 0f
+        private var contentAlpha = 1f
+        private var lastContentKey: String? = null
+        private var litAnimator: ValueAnimator? = null
+        private var contentAnimator: ValueAnimator? = null
 
         private val clipPath = Path()
         private val boundsRect = RectF()
@@ -171,7 +188,65 @@ class HudWaveguideView(context: Context) : FrameLayout(context) {
                 decodeBitmapIfNeeded(preview.packed2bpp)
             }
             currentPreview = preview
+
+            val ready = ui.top.linkState == LinkVisualState.READY
+            val screenOff = ui.keys.isScreenOff
+            val hasActive = preview !is HudPreview.Idle || title != null
+            val isLit = ready && !screenOff && hasActive
+            val nextContentKey = "${ui.top.linkState}|$screenOff|${preview::class.simpleName}|$title"
+
+            if (!litInitialized) {
+                litInitialized = true
+                targetLit = isLit
+                litProgress = if (isLit) 1f else 0f
+                lastContentKey = nextContentKey
+                invalidate()
+                return
+            }
+
+            if (targetLit != isLit) {
+                targetLit = isLit
+                litAnimator?.cancel()
+                val dest = if (isLit) 1f else 0f
+                if (!TactileMotion.animationsEnabled()) {
+                    litProgress = dest
+                } else {
+                    litAnimator = ValueAnimator.ofFloat(litProgress, dest).apply {
+                        duration = 240L
+                        interpolator = TactileMotion.EASE_OUT_EXPO
+                        addUpdateListener { anim ->
+                            litProgress = anim.animatedValue as Float
+                            invalidate()
+                        }
+                        start()
+                    }
+                }
+            }
+
+            if (lastContentKey != nextContentKey) {
+                lastContentKey = nextContentKey
+                contentAnimator?.cancel()
+                if (!TactileMotion.animationsEnabled()) {
+                    contentAlpha = 1f
+                } else {
+                    contentAlpha = 0.25f
+                    contentAnimator = ValueAnimator.ofFloat(0.25f, 1f).apply {
+                        duration = 190L
+                        interpolator = TactileMotion.EASE_OUT_EXPO
+                        addUpdateListener { anim ->
+                            contentAlpha = anim.animatedValue as Float
+                            invalidate()
+                        }
+                        start()
+                    }
+                }
+            }
             invalidate()
+        }
+
+        fun stopAnimators() {
+            litAnimator?.cancel()
+            contentAnimator?.cancel()
         }
 
         private fun decodeBitmapIfNeeded(bytes: ByteArray) {
@@ -240,28 +315,40 @@ class HudWaveguideView(context: Context) : FrameLayout(context) {
             val save = canvas.save()
             canvas.clipPath(clipPath)
 
-            // 1. 背景层
-            if (isLit) {
+            // 1. 背景层（支持微光机平缓点亮/熄灭渐变）
+            bgPaint.shader = null
+            bgPaint.color = Colors.HUD_BG_OFF
+            canvas.drawRect(boundsRect, bgPaint)
+            if (litProgress > 0.01f) {
+                val litAlpha = (litProgress * 255f).roundToInt().coerceIn(0, 255)
                 bgPaint.shader = litLinearShader
+                bgPaint.alpha = litAlpha
                 canvas.drawRect(boundsRect, bgPaint)
                 bgPaint.shader = null
+                bgPaint.alpha = 255
                 glowBgPaint.shader = litRadialShader
+                glowBgPaint.alpha = litAlpha
                 canvas.drawRect(boundsRect, glowBgPaint)
                 glowBgPaint.shader = null
-            } else {
-                bgPaint.shader = null
-                bgPaint.color = Colors.HUD_BG_OFF
-                canvas.drawRect(boundsRect, bgPaint)
+                glowBgPaint.alpha = 255
             }
 
             // 2. 内容层：2bpp 真实像素镜像 或 文字/状态三段式布局
             if (showBitmap) {
                 val bmp = mirrorBitmap
                 if (bmp != null && !bmp.isRecycled) {
+                    bitmapPaint.alpha = (contentAlpha * 255f).roundToInt().coerceIn(0, 255)
                     canvas.drawBitmap(bmp, bitmapSrc, bitmapDst, bitmapPaint)
+                    bitmapPaint.alpha = 255
                 }
             } else {
+                val textSave = if (contentAlpha < 0.99f) {
+                    canvas.saveLayerAlpha(boundsRect, (contentAlpha * 255f).roundToInt().coerceIn(0, 255))
+                } else {
+                    canvas.save()
+                }
                 drawTextMode(canvas, w, h, ui, isLit)
+                canvas.restoreToCount(textSave)
             }
 
             // 3. 微像素波导网纹
@@ -269,9 +356,9 @@ class HudWaveguideView(context: Context) : FrameLayout(context) {
 
             canvas.restoreToCount(save)
 
-            // 4. 外描边
+            // 4. 外描边（随光机点亮进度丝滑过渡）
             val radius = dpF(context, Dimens.HUD_RADIUS_DP)
-            borderPaint.color = if (isLit) Colors.HUD_BORDER_ON else Colors.HUD_BORDER_OFF
+            borderPaint.color = TactileMotion.lerpColor(Colors.HUD_BORDER_OFF, Colors.HUD_BORDER_ON, litProgress)
             canvas.drawRoundRect(borderRect, radius, radius, borderPaint)
         }
 

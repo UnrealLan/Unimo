@@ -143,4 +143,22 @@ class OpticalFrustumMathTest {
             OpticalFrustumMath.hitTest(5f, 5f, mid),
         )
     }
+
+    @Test
+    fun continuousProjectionMatchesIntegersAndStaysInsideFrustumForSubSteps() {
+        for (di in 0..20) {
+            for (hi in 0..20) {
+                val d = di * 0.5f
+                val h = hi * 0.5f
+                val p = OpticalFrustumMath.projectContinuous(d, h)
+                assertTrue(p.topLeft.y >= OpticalFrustumMath.upperBackBoundaryY(p.topLeft.x) - eps)
+                assertTrue(p.bottomLeft.y <= OpticalFrustumMath.lowerBackBoundaryY(p.bottomLeft.x) + eps)
+                assertTrue(p.topRight.y >= OpticalFrustumMath.upperFrontBoundaryY(p.topRight.x) - eps)
+                assertTrue(p.bottomRight.y <= OpticalFrustumMath.lowerFrontBoundaryY(p.bottomRight.x) + eps)
+                if (di % 2 == 0 && hi % 2 == 0) {
+                    assertEquals(OpticalFrustumMath.project(di / 2, hi / 2), p)
+                }
+            }
+        }
+    }
 }

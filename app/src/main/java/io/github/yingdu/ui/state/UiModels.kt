@@ -62,6 +62,7 @@ data class BrightnessUi(
     val displayText: String,
     val detailText: String,
     val pending: Boolean,
+    val isAutoActive: Boolean = false,
 )
 
 /** 2D 视场位置渲染模型（距离与高度各 0..10，未知保留 null -> "—" / "--"）。 */

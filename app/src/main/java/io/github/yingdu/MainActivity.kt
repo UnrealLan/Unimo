@@ -55,6 +55,7 @@ import io.github.yingdu.ui.screens.EventLogsScreen
 import io.github.yingdu.ui.screens.HomeScreen
 import io.github.yingdu.ui.screens.OpticsPositionScreen
 import io.github.yingdu.ui.screens.SettingsScreen
+import io.github.yingdu.ui.state.AutoBrightnessSyncController
 import io.github.yingdu.ui.state.EventLogStore
 import io.github.yingdu.ui.state.PendingControlState
 import io.github.yingdu.ui.state.UiStateMapper
@@ -64,6 +65,7 @@ import io.github.yingdu.ui.theme.IndustrialTheme.Dimens
 import io.github.yingdu.ui.theme.IndustrialTheme.Type
 import io.github.yingdu.ui.theme.IndustrialTheme.dp
 import io.github.yingdu.ui.theme.IndustrialTheme.dpF
+import io.github.yingdu.ui.theme.TactileMotion
 import io.github.yingdu.ui.widgets.DevicePickerSheet
 
 /**
@@ -91,6 +93,7 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
     private lateinit var versionName: String
 
     private val eventLog = EventLogStore()
+    private val autoBrightnessSync = AutoBrightnessSyncController()
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var bound = false
@@ -113,8 +116,18 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
         schedulePendingExpiry()
     }
 
+    private val autoBrightnessSyncRunnable = Runnable {
+        val current = session ?: return@Runnable
+        if (::homeScreen.isInitialized && homeScreen.isBrightnessDragging) return@Runnable
+        val target = autoBrightnessSync.pollDueWrite(current.snapshot, SystemClock.uptimeMillis())
+            ?: return@Runnable
+        current.setBrightnessLevel(target).onFailure { cause ->
+            failed(cause)
+        }
+    }
+
     private val hideToastRunnable = Runnable {
-        toastPill.visibility = View.GONE
+        TactileMotion.animateToastHide(toastPill)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -175,6 +188,8 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
                 context = this@MainActivity,
                 fillColor = Colors.CHARCOAL,
                 radiusDp = Dimens.PILL_RADIUS_DP,
+                strokeColor = Colors.CHARCOAL_BORDER,
+                strokeDp = 1f,
             )
             elevation = dpF(this@MainActivity, 8f)
         }
@@ -433,6 +448,8 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
     override fun onDestroy() {
         mainHandler.removeCallbacks(hideToastRunnable)
         mainHandler.removeCallbacks(pendingExpiryRunnable)
+        mainHandler.removeCallbacks(autoBrightnessSyncRunnable)
+        autoBrightnessSync.reset()
         if (Build.VERSION.SDK_INT >= 33 && backCallbackRegistered) {
             backCallback?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
             backCallbackRegistered = false
@@ -443,6 +460,8 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
     private fun detach(shutdown: Boolean = false) {
         devicePicker.dismiss()
         mainHandler.removeCallbacks(pendingExpiryRunnable)
+        mainHandler.removeCallbacks(autoBrightnessSyncRunnable)
+        autoBrightnessSync.reset()
         pendingControl = PendingControlState.EMPTY
 
         val current = session
@@ -470,6 +489,7 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
         pending = pendingControl,
         nowMs = SystemClock.uptimeMillis(),
         hasActiveApp = coordinator?.state?.hasActiveApp == true,
+        preferAutoBrightness = autoBrightnessSync.preferAutoBrightness,
     )
 
     private fun refresh() {
@@ -563,6 +583,7 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
     private fun handleBrightnessCommit(level: Int, isFinal: Boolean, shouldWrite: Boolean) {
         val current = session ?: return
         val now = SystemClock.uptimeMillis()
+        applyAutoBrightnessAction(autoBrightnessSync.onManualBrightness())
         if (!shouldWrite) {
             if (isFinal) {
                 pendingControl = pendingControl.withBrightness(level, now)
@@ -633,7 +654,21 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
         val current = session ?: return
         current.setGlassesSetting(key, nextValue).onSuccess {
             homeScreen.setErrorBanner(null)
-            pendingControl = pendingControl.withSetting(key, nextValue, SystemClock.uptimeMillis())
+            val now = SystemClock.uptimeMillis()
+            pendingControl = pendingControl.withSetting(key, nextValue, now)
+            if (key == GlassesSetting.AUTO_BRIGHTNESS) {
+                if (nextValue) {
+                    // 开启自动亮度后清理挂起手动亮度，立即允许同步眼镜上报的自动亮度
+                    pendingControl = pendingControl.clearBrightness()
+                }
+                applyAutoBrightnessAction(autoBrightnessSync.onAutoSettingToggled(nextValue))
+                if (nextValue) {
+                    val optimisticSnap = current.snapshot.copy(
+                        settings = current.snapshot.settings + (GlassesSetting.AUTO_BRIGHTNESS to true),
+                    )
+                    applyAutoBrightnessAction(autoBrightnessSync.onSnapshot(optimisticSnap, now))
+                }
+            }
             schedulePendingExpiry()
             eventLog.recordSetting(key, nextValue)
             showToast(if (nextValue) onToast else offToast)
@@ -816,10 +851,26 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
         if (last == null || last.lastError != value.lastError || (value.ready && !last.ready)) {
             homeScreen.setErrorBanner(value.lastError?.let(UiStateMapper::errorHint))
         }
+        val now = SystemClock.uptimeMillis()
         previous = value
-        pendingControl = pendingControl.reconcile(value, SystemClock.uptimeMillis())
+        pendingControl = pendingControl.reconcile(value, now)
+        applyAutoBrightnessAction(autoBrightnessSync.onSnapshot(value, now))
         schedulePendingExpiry()
         refresh()
+    }
+
+    private fun applyAutoBrightnessAction(action: AutoBrightnessSyncController.SyncAction) {
+        when (action) {
+            AutoBrightnessSyncController.SyncAction.None -> Unit
+            AutoBrightnessSyncController.SyncAction.Cancel -> {
+                mainHandler.removeCallbacks(autoBrightnessSyncRunnable)
+            }
+
+            is AutoBrightnessSyncController.SyncAction.Schedule -> {
+                mainHandler.removeCallbacks(autoBrightnessSyncRunnable)
+                mainHandler.postDelayed(autoBrightnessSyncRunnable, action.delayMs)
+            }
+        }
     }
 
     override fun onInput(input: GlassesInput) {
@@ -862,8 +913,7 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
     private fun showToast(message: String) {
         if (message.isBlank()) return
         mainHandler.removeCallbacks(hideToastRunnable)
-        toastPill.text = message
-        toastPill.visibility = View.VISIBLE
+        TactileMotion.animateToastShow(toastPill, message)
         mainHandler.postDelayed(hideToastRunnable, TOAST_DURATION_MS)
     }
 

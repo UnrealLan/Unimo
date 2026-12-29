@@ -109,6 +109,7 @@ object UiStateMapper {
         pending: PendingControlState = PendingControlState.EMPTY,
         nowMs: Long = 0L,
         hasActiveApp: Boolean = false,
+        preferAutoBrightness: Boolean = true,
     ): UnimoUiState {
         val snap = snapshot ?: GlassesSnapshot()
         val activePending = pending.reconcile(snap, nowMs)
@@ -180,19 +181,7 @@ object UiStateMapper {
             isIdle = idle,
         )
 
-        // 16 格亮度条
-        val briPending = activePending.brightness
-        val effectiveBri = if (!ready) null else briPending?.target ?: snap.brightness
-        val brightness = BrightnessUi(
-            enabled = ready,
-            level = effectiveBri,
-            autoLevel = if (ready) snap.autoBrightness else null,
-            displayText = effectiveBri?.toString()?.padStart(2, '0') ?: UNKNOWN_DIGITS,
-            detailText = effectiveBri?.toString() ?: UNKNOWN,
-            pending = ready && briPending != null,
-        )
-
-        // HUD 四枚纯图标硬件键
+        // HUD 四枚纯图标硬件键：先解析自动亮度状态，供 16 格亮度条联动自动亮度回报
         val autoPending = activePending.settings[GlassesSetting.AUTO_BRIGHTNESS]
         val effectiveAuto = if (!ready) null else autoPending?.target ?: snap.settings[GlassesSetting.AUTO_BRIGHTNESS]
         val autoLit = ready && effectiveAuto == true
@@ -202,6 +191,25 @@ object UiStateMapper {
             rawValue = effectiveAuto,
             pending = ready && autoPending != null,
             nextCommandValue = !autoLit,
+        )
+
+        // 16 格亮度条：自动亮度开启且无手动覆盖/在途写命令时，优先同步眼镜上报的 autoBrightness
+        val briPending = activePending.brightness
+        val followAuto = autoLit && preferAutoBrightness
+        val effectiveBri = when {
+            !ready -> null
+            briPending != null -> briPending.target
+            followAuto -> snap.autoBrightness ?: snap.brightness
+            else -> snap.brightness
+        }
+        val brightness = BrightnessUi(
+            enabled = ready,
+            level = effectiveBri,
+            autoLevel = if (ready) snap.autoBrightness else null,
+            displayText = effectiveBri?.toString()?.padStart(2, '0') ?: UNKNOWN_DIGITS,
+            detailText = effectiveBri?.toString() ?: UNKNOWN,
+            pending = ready && briPending != null,
+            isAutoActive = followAuto,
         )
 
         val micLit = ready && snap.micRequested

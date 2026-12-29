@@ -27,6 +27,7 @@ import io.github.yingdu.ui.theme.IndustrialTheme.Dimens
 import io.github.yingdu.ui.theme.IndustrialTheme.Type
 import io.github.yingdu.ui.theme.IndustrialTheme.dp
 import io.github.yingdu.ui.theme.IndustrialTheme.dpF
+import io.github.yingdu.ui.theme.TactileMotion
 
 enum class DeviceCategory {
     RECOMMENDED_CLASSIC,
@@ -89,6 +90,8 @@ class DevicePickerSheet(
     private val context: Context,
 ) {
     private var dialog: Dialog? = null
+    private var sheetView: View? = null
+    private var dismissing = false
 
     fun showDeviceList(
         devices: List<PairedDevice>,
@@ -136,8 +139,7 @@ class DevicePickerSheet(
                             if (entry.category == DeviceCategory.AVOID_BLE) {
                                 onBleBlocked()
                             } else {
-                                dismiss()
-                                onSelectDevice(entry.device)
+                                dismissAnimated { onSelectDevice(entry.device) }
                             }
                         },
                     ),
@@ -150,6 +152,7 @@ class DevicePickerSheet(
                 }
             }.apply {
                 isVerticalScrollBarEnabled = false
+                clipToPadding = false
                 addView(listColumn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             }
             sheet.addView(
@@ -162,8 +165,7 @@ class DevicePickerSheet(
 
         sheet.addView(
             secondaryButton("打开系统蓝牙设置") {
-                dismiss()
-                onOpenBluetoothSettings()
+                dismissAnimated { onOpenBluetoothSettings() }
             },
         )
         presentDialog(sheet)
@@ -217,12 +219,13 @@ class DevicePickerSheet(
                 shadowColor = Colors.SIGNAL_ORANGE_SHADOW,
                 radiusDp = Dimens.PILL_RADIUS_DP,
                 shadowOffsetDp = 3f,
+                pressOffsetDp = 1f,
             )
             setPadding(0, 0, 0, dp(context, 3f))
             setOnClickListener {
-                dismiss()
-                onDisconnect()
+                dismissAnimated { onDisconnect() }
             }
+            TactileMotion.attachTactilePress(this, pressTranslationDp = 1.4f, pressScale = 0.982f)
         }
         sheet.addView(
             disconnectBtn,
@@ -234,15 +237,13 @@ class DevicePickerSheet(
         val subRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         subRow.addView(
             secondaryButton("蓝牙设置") {
-                dismiss()
-                onOpenBluetoothSettings()
+                dismissAnimated { onOpenBluetoothSettings() }
             },
             LinearLayout.LayoutParams(0, dp(context, 42f), 1f).apply { marginEnd = dp(context, 8f) },
         )
         subRow.addView(
             secondaryButton("忘记设备") {
-                dismiss()
-                onForgetDevice()
+                dismissAnimated { onForgetDevice() }
             },
             LinearLayout.LayoutParams(0, dp(context, 42f), 1f),
         )
@@ -252,8 +253,39 @@ class DevicePickerSheet(
     }
 
     fun dismiss() {
+        dismissing = false
+        sheetView?.animate()?.cancel()
+        sheetView = null
         dialog?.dismiss()
         dialog = null
+    }
+
+    private fun dismissAnimated(afterDismiss: () -> Unit = {}) {
+        val currentDialog = dialog
+        val currentSheet = sheetView
+        if (currentDialog == null || currentSheet == null || dismissing) {
+            dismiss()
+            afterDismiss()
+            return
+        }
+        if (!TactileMotion.animationsEnabled()) {
+            dismiss()
+            afterDismiss()
+            return
+        }
+        dismissing = true
+        val slideOut = currentSheet.height.takeIf { it > 0 }?.toFloat() ?: dpF(context, 320f)
+        currentSheet.animate().cancel()
+        currentSheet.animate()
+            .translationY(slideOut)
+            .alpha(0.6f)
+            .setDuration(TactileMotion.SHEET_EXIT_MS)
+            .setInterpolator(TactileMotion.EASE_OUT_QUINT)
+            .withEndAction {
+                dismiss()
+                afterDismiss()
+            }
+            .start()
     }
 
     private fun createSheetContainer(): LinearLayout = LinearLayout(context).apply {
@@ -341,18 +373,23 @@ class DevicePickerSheet(
             gravity = Gravity.CENTER_VERTICAL
             isClickable = true
             isFocusable = true
-            background = IndustrialTheme.roundedRectDrawable(
-                context = context,
-                fillColor = rowBg,
-                radiusDp = 13f,
-                strokeColor = rowStroke,
-                strokeDp = 1.2f,
+            background = TactileMotion.roundedRippleDrawable(
+                content = IndustrialTheme.roundedRectDrawable(
+                    context = context,
+                    fillColor = rowBg,
+                    radiusDp = 13f,
+                    strokeColor = rowStroke,
+                    strokeDp = 1.2f,
+                ),
+                radiusPx = dpF(context, 13f),
+                rippleColor = if (isBle) 0x1AB43822 else 0x16181C20,
             )
             setPadding(dp(context, 13f), dp(context, 11f), dp(context, 12f), dp(context, 11f))
             layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
                 bottomMargin = dp(context, 8f)
             }
             setOnClickListener { onClick() }
+            TactileMotion.attachTactilePress(this, pressTranslationDp = 1f, pressScale = 0.986f)
         }
 
         val textCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -439,32 +476,59 @@ class DevicePickerSheet(
         setTextSize(TypedValue.COMPLEX_UNIT_SP, Type.BODY_SP)
         setTextColor(Colors.INK_PRIMARY)
         gravity = Gravity.CENTER
-        background = IndustrialTheme.roundedRectDrawable(
-            context = context,
-            fillColor = Colors.SANDSTONE_BG,
-            radiusDp = 12f,
-            strokeColor = Colors.CARD_BORDER,
-            strokeDp = 1.2f,
+        background = TactileMotion.roundedRippleDrawable(
+            content = IndustrialTheme.roundedRectDrawable(
+                context = context,
+                fillColor = Colors.SANDSTONE_BG,
+                radiusDp = 12f,
+                strokeColor = Colors.CARD_BORDER,
+                strokeDp = 1.2f,
+            ),
+            radiusPx = dpF(context, 12f),
         )
         layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, dp(context, 42f))
         setOnClickListener { onClick() }
+        TactileMotion.attachTactilePress(this, pressTranslationDp = 1f, pressScale = 0.982f)
     }
 
     private fun presentDialog(content: View) {
+        dismissing = false
         val d = Dialog(context).apply {
             requestWindowFeature(Window.FEATURE_NO_TITLE)
             setContentView(content)
             setCancelable(true)
             setCanceledOnTouchOutside(true)
             window?.apply {
+                setWindowAnimations(0)
                 setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
                 setGravity(Gravity.BOTTOM)
                 setLayout(MATCH_PARENT, WRAP_CONTENT)
                 addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                setDimAmount(0.48f)
+                setDimAmount(0.46f)
+            }
+            setOnCancelListener {
+                sheetView = null
+                dialog = null
+                dismissing = false
             }
         }
         dialog = d
+        sheetView = content
         d.show()
+        if (TactileMotion.animationsEnabled()) {
+            content.alpha = 0.85f
+            content.translationY = dpF(context, 340f)
+            content.post {
+                val slideIn = content.height.takeIf { it > 0 }?.toFloat() ?: dpF(context, 340f)
+                content.translationY = slideIn
+                content.animate()
+                    .translationY(0f)
+                    .alpha(1f)
+                    .setDuration(TactileMotion.SHEET_ENTER_MS)
+                    .setInterpolator(TactileMotion.EASE_OUT_QUINT)
+                    .withLayer()
+                    .start()
+            }
+        }
     }
 }

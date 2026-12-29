@@ -20,6 +20,7 @@ import io.github.yingdu.ui.theme.IndustrialTheme.Dimens
 import io.github.yingdu.ui.theme.IndustrialTheme.Type
 import io.github.yingdu.ui.theme.IndustrialTheme.dp
 import io.github.yingdu.ui.theme.IndustrialTheme.dpF
+import io.github.yingdu.ui.theme.TactileMotion
 
 /**
  * V12 独立「眼镜设置 › 关于眼镜」全屏子页（严格无 HUD 预览）：
@@ -56,6 +57,8 @@ class AboutGlassesScreen(context: Context) : LinearLayout(context) {
 
         val body = LinearLayout(context).apply {
             orientation = VERTICAL
+            clipChildren = false
+            clipToPadding = false
             setPadding(dp(context, 14f), dp(context, 14f), dp(context, 14f), dp(context, 24f))
         }
 
@@ -77,12 +80,16 @@ class AboutGlassesScreen(context: Context) : LinearLayout(context) {
         // 双列权限状态卡
         val permGrid = LinearLayout(context).apply {
             orientation = HORIZONTAL
+            clipChildren = false
+            clipToPadding = false
         }
         btPermCard = PermissionSwitchCard(context, "蓝牙权限").apply {
             setOnClickListener { onBluetoothPermissionClick?.invoke() }
+            TactileMotion.attachTactilePress(this, pressTranslationDp = 1.6f, pressScale = 0.972f)
         }
         notifyPermCard = PermissionSwitchCard(context, "保活通知").apply {
             setOnClickListener { onNotificationPermissionClick?.invoke() }
+            TactileMotion.attachTactilePress(this, pressTranslationDp = 1.6f, pressScale = 0.972f)
         }
         val permGap = dp(context, 9f)
         permGrid.addView(
@@ -122,12 +129,15 @@ class AboutGlassesScreen(context: Context) : LinearLayout(context) {
             )
             setPadding(0, 0, 0, dp(context, Dimens.SHADOW_CARD_DP))
             setOnClickListener { onForgetDevice?.invoke() }
+            TactileMotion.attachTactilePress(this, pressTranslationDp = 1.6f, pressScale = 0.982f)
         }
         body.addView(forgetBtn, LayoutParams(MATCH_PARENT, dp(context, 48f)))
 
         val scrollView = ScrollView(context).apply {
             isVerticalScrollBarEnabled = false
             isFillViewport = true
+            clipToPadding = false
+            clipChildren = false
             addView(body, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         addView(scrollView, LayoutParams(MATCH_PARENT, 0, 1f))

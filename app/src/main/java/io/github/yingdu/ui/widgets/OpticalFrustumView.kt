@@ -1,5 +1,6 @@
 package io.github.yingdu.ui.widgets
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.DashPathEffect
@@ -15,7 +16,10 @@ import io.github.yingdu.api.DisplayAxis
 import io.github.yingdu.ui.state.OpticsUi
 import io.github.yingdu.ui.theme.IndustrialTheme.Colors
 import io.github.yingdu.ui.theme.IndustrialTheme.Type
+import io.github.yingdu.ui.theme.TactileMotion
 import io.github.yingdu.ui.widgets.OpticalFrustumMath.DragTarget
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** 松手提交结果：包含最终预览档位及仍需下发到眼镜的轴命令列表（避免重复发包）。 */
 internal data class OpticsReleaseCommit(
@@ -188,6 +192,19 @@ class OpticalFrustumView(context: Context) : View(context) {
     private var lastKnownDistance = DEFAULT_PREVIEW_DISTANCE
     private var lastKnownHeight = DEFAULT_PREVIEW_HEIGHT
 
+    // 连续浮点渲染坐标，实现 60/120fps 丝滑无跳档拖拽与松手柔和回正刻度
+    private var visualDistance = DEFAULT_PREVIEW_DISTANCE.toFloat()
+    private var visualHeight = DEFAULT_PREVIEW_HEIGHT.toFloat()
+    private var glideTargetDistance = DEFAULT_PREVIEW_DISTANCE.toFloat()
+    private var glideTargetHeight = DEFAULT_PREVIEW_HEIGHT.toFloat()
+    private var hasRenderedOnce = false
+    private var grabProgress = 0f
+    private var lastGrabbedTarget = DragTarget.NONE
+    private var lastHapticDist: Int? = null
+    private var lastHapticHgt: Int? = null
+    private var glideAnimator: ValueAnimator? = null
+    private var grabAnimator: ValueAnimator? = null
+
     private val clipPath = Path()
     private val stageRect = RectF()
     private val borderRect = RectF()
@@ -311,6 +328,17 @@ class OpticalFrustumView(context: Context) : View(context) {
         if (!ui.enabled && dragController.isDragging) {
             cancelDrag()
         }
+        if (!dragController.isDragging) {
+            val targetDist = (if (ui.enabled) ui.distance ?: lastKnownDistance else lastKnownDistance).toFloat()
+            val targetHgt = (if (ui.enabled) ui.height ?: lastKnownHeight else lastKnownHeight).toFloat()
+            if (!hasRenderedOnce) {
+                hasRenderedOnce = true
+                visualDistance = targetDist
+                visualHeight = targetHgt
+            } else {
+                glideVisualTo(targetDist, targetHgt, durationMs = 220L)
+            }
+        }
         updateAccessibilityDescription()
         invalidate()
     }
@@ -326,6 +354,8 @@ class OpticalFrustumView(context: Context) : View(context) {
 
     override fun onDetachedFromWindow() {
         cancelDrag()
+        glideAnimator?.cancel()
+        grabAnimator?.cancel()
         super.onDetachedFromWindow()
     }
 
@@ -350,10 +380,17 @@ class OpticalFrustumView(context: Context) : View(context) {
                 if (target == DragTarget.NONE) return false
                 parent?.requestDisallowInterceptTouchEvent(true)
                 mainHandler.removeCallbacks(throttleRunnable)
+                glideAnimator?.cancel()
                 val delay = dragController.onDown(target, logicalX, logicalY, now)
                 if (delay != null) {
                     mainHandler.postDelayed(throttleRunnable, delay)
                 }
+                lastGrabbedTarget = target
+                updateContinuousVisual(target, logicalX, logicalY)
+                lastHapticDist = dragController.draggingDistance
+                lastHapticHgt = dragController.draggingHeight
+                TactileMotion.performDetentTick(this)
+                animateGrab(true)
                 notifyPreview()
                 invalidate()
                 return true
@@ -362,6 +399,14 @@ class OpticalFrustumView(context: Context) : View(context) {
             MotionEvent.ACTION_MOVE -> {
                 if (!dragController.isDragging) return false
                 val writes = dragController.onMove(logicalX, logicalY, now)
+                updateContinuousVisual(dragController.activeTarget, logicalX, logicalY)
+                val nextD = dragController.draggingDistance
+                val nextH = dragController.draggingHeight
+                if (nextD != lastHapticDist || nextH != lastHapticHgt) {
+                    lastHapticDist = nextD
+                    lastHapticHgt = nextH
+                    TactileMotion.performDetentTick(this)
+                }
                 notifyPreview()
                 invalidate()
                 if (writes.isNotEmpty()) {
@@ -380,6 +425,9 @@ class OpticalFrustumView(context: Context) : View(context) {
                 parent?.requestDisallowInterceptTouchEvent(false)
                 mainHandler.removeCallbacks(throttleRunnable)
                 val commit = dragController.onUp()
+                lastHapticDist = null
+                lastHapticHgt = null
+                animateGrab(false)
                 if (commit != null) {
                     val finalDist = commit.distance ?: currentUi.distance
                     val finalHgt = commit.height ?: currentUi.height
@@ -390,6 +438,11 @@ class OpticalFrustumView(context: Context) : View(context) {
                         height = finalHgt,
                         distanceText = finalDist?.toString()?.padStart(2, '0') ?: "--",
                         heightText = finalHgt?.toString()?.padStart(2, '0') ?: "--",
+                    )
+                    glideVisualTo(
+                        targetDist = (finalDist ?: lastKnownDistance).toFloat(),
+                        targetHgt = (finalHgt ?: lastKnownHeight).toFloat(),
+                        durationMs = 175L,
                     )
                     notifyPreview()
                     invalidate()
@@ -402,6 +455,11 @@ class OpticalFrustumView(context: Context) : View(context) {
             MotionEvent.ACTION_CANCEL -> {
                 if (dragController.isDragging) {
                     cancelDrag()
+                    glideVisualTo(
+                        targetDist = (currentUi.distance ?: lastKnownDistance).toFloat(),
+                        targetHgt = (currentUi.height ?: lastKnownHeight).toFloat(),
+                        durationMs = 180L,
+                    )
                     notifyPreview()
                     invalidate()
                 }
@@ -466,9 +524,15 @@ class OpticalFrustumView(context: Context) : View(context) {
         // 7. 倾斜透视虚像屏
         drawVirtualPlane(canvas, proj, ready)
 
-        // 8. 双轨实体滑块拇指
-        drawThumb(canvas, proj.thumbDist.x, proj.thumbDist.y, ready)
-        drawThumb(canvas, proj.thumbHgt.x, proj.thumbHgt.y, ready)
+        // 8. 双轨实体滑块拇指（拖动对应轴时柔和放大并浮现橙色光环）
+        val distActive = grabProgress * if (lastGrabbedTarget == DragTarget.DISTANCE_RAIL ||
+            lastGrabbedTarget == DragTarget.VIRTUAL_PLANE
+        ) 1f else 0f
+        val hgtActive = grabProgress * if (lastGrabbedTarget == DragTarget.HEIGHT_RAIL ||
+            lastGrabbedTarget == DragTarget.VIRTUAL_PLANE
+        ) 1f else 0f
+        drawThumb(canvas, proj.thumbDist.x, proj.thumbDist.y, ready, distActive)
+        drawThumb(canvas, proj.thumbHgt.x, proj.thumbHgt.y, ready, hgtActive)
 
         canvas.restoreToCount(clipSave)
 
@@ -550,8 +614,17 @@ class OpticalFrustumView(context: Context) : View(context) {
         planePath.lineTo(proj.bottomLeft.x, proj.bottomLeft.y)
         planePath.close()
 
-        planeFillPaint.color = if (ready) Colors.OCHRE_FILL_TRANSLUCENT else Colors.FRUSTUM_DISABLED_FILL
-        planeStrokePaint.color = if (ready) Colors.CHARCOAL else Colors.FRUSTUM_DISABLED_STROKE
+        planeFillPaint.color = if (ready) {
+            TactileMotion.lerpColor(Colors.OCHRE_FILL_TRANSLUCENT, 0x78E8A828, grabProgress)
+        } else {
+            Colors.FRUSTUM_DISABLED_FILL
+        }
+        planeStrokePaint.color = if (ready) {
+            TactileMotion.lerpColor(Colors.CHARCOAL, Colors.SIGNAL_ORANGE, grabProgress * 0.45f)
+        } else {
+            Colors.FRUSTUM_DISABLED_STROKE
+        }
+        planeStrokePaint.strokeWidth = 2.1f + 0.5f * grabProgress
         canvas.drawPath(planePath, planeFillPaint)
         canvas.drawPath(planePath, planeStrokePaint)
 
@@ -572,25 +645,97 @@ class OpticalFrustumView(context: Context) : View(context) {
         )
     }
 
-    private fun drawThumb(canvas: Canvas, cx: Float, cy: Float, ready: Boolean) {
+    private fun drawThumb(canvas: Canvas, cx: Float, cy: Float, ready: Boolean, activeWeight: Float) {
+        if (ready && activeWeight > 0.02f) {
+            val haloAlpha = (0x3D * activeWeight).roundToInt().coerceIn(0, 96)
+            solidPaint.color = (haloAlpha shl 24) or (Colors.SIGNAL_ORANGE and 0x00FFFFFF)
+            canvas.drawCircle(cx, cy, 11.5f + 3.0f * activeWeight, solidPaint)
+        }
+        val outerR = 9f + 1.8f * activeWeight
+        val innerR = 4.2f + 0.8f * activeWeight
         solidPaint.color = if (ready) Colors.CHARCOAL else 0xFF7C776E.toInt()
-        canvas.drawCircle(cx, cy, 9f, solidPaint)
+        canvas.drawCircle(cx, cy, outerR, solidPaint)
         solidPaint.color = if (ready) Colors.SIGNAL_ORANGE else Colors.FRUSTUM_DISABLED_DOT
-        canvas.drawCircle(cx, cy, 4.2f, solidPaint)
+        canvas.drawCircle(cx, cy, innerR, solidPaint)
     }
 
     private fun currentProjection(): OpticalFrustumMath.Projection {
-        val dist = if (currentUi.enabled) {
-            dragController.draggingDistance ?: currentUi.distance ?: lastKnownDistance
-        } else {
-            lastKnownDistance
+        return OpticalFrustumMath.projectContinuous(visualDistance, visualHeight)
+    }
+
+    private fun updateContinuousVisual(target: DragTarget, logicalX: Float, logicalY: Float) {
+        when (target) {
+            DragTarget.DISTANCE_RAIL -> {
+                visualDistance = OpticalFrustumMath.continuousDistanceFromRailX(logicalX)
+            }
+
+            DragTarget.HEIGHT_RAIL -> {
+                visualHeight = OpticalFrustumMath.continuousHeightFromRailY(logicalY)
+            }
+
+            DragTarget.VIRTUAL_PLANE -> {
+                val cont = OpticalFrustumMath.continuousLevelsFromPlanePoint(logicalX, logicalY)
+                visualDistance = cont.distance
+                visualHeight = cont.height
+            }
+
+            DragTarget.NONE -> Unit
         }
-        val hgt = if (currentUi.enabled) {
-            dragController.draggingHeight ?: currentUi.height ?: lastKnownHeight
-        } else {
-            lastKnownHeight
+    }
+
+    private fun glideVisualTo(targetDist: Float, targetHgt: Float, durationMs: Long) {
+        if (glideAnimator?.isRunning == true &&
+            abs(glideTargetDistance - targetDist) < 0.005f &&
+            abs(glideTargetHeight - targetHgt) < 0.005f
+        ) {
+            return
         }
-        return OpticalFrustumMath.project(dist, hgt)
+        val startD = visualDistance
+        val startH = visualHeight
+        glideTargetDistance = targetDist
+        glideTargetHeight = targetHgt
+        if (abs(startD - targetDist) < 0.005f && abs(startH - targetHgt) < 0.005f) {
+            visualDistance = targetDist
+            visualHeight = targetHgt
+            return
+        }
+        glideAnimator?.cancel()
+        if (!TactileMotion.animationsEnabled()) {
+            visualDistance = targetDist
+            visualHeight = targetHgt
+            invalidate()
+            return
+        }
+        glideAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = durationMs
+            interpolator = TactileMotion.EASE_OUT_EXPO
+            addUpdateListener { anim ->
+                val t = anim.animatedValue as Float
+                visualDistance = TactileMotion.lerpFloat(startD, targetDist, t)
+                visualHeight = TactileMotion.lerpFloat(startH, targetHgt, t)
+                invalidate()
+            }
+            start()
+        }
+    }
+
+    private fun animateGrab(active: Boolean) {
+        val target = if (active) 1f else 0f
+        grabAnimator?.cancel()
+        if (!TactileMotion.animationsEnabled()) {
+            grabProgress = target
+            invalidate()
+            return
+        }
+        grabAnimator = ValueAnimator.ofFloat(grabProgress, target).apply {
+            duration = if (active) 120L else 190L
+            interpolator = TactileMotion.EASE_OUT_EXPO
+            addUpdateListener { anim ->
+                grabProgress = anim.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
     }
 
     private fun effectiveDistanceOrNull(): Int? =
@@ -617,6 +762,9 @@ class OpticalFrustumView(context: Context) : View(context) {
     private fun cancelDrag() {
         mainHandler.removeCallbacks(throttleRunnable)
         dragController.cancel()
+        lastHapticDist = null
+        lastHapticHgt = null
+        animateGrab(false)
         parent?.requestDisallowInterceptTouchEvent(false)
     }
 

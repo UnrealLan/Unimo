@@ -1,5 +1,6 @@
 package io.github.yingdu.ui.widgets
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -21,6 +22,8 @@ import io.github.yingdu.ui.theme.IndustrialTheme.SystemIcon
 import io.github.yingdu.ui.theme.IndustrialTheme.Type
 import io.github.yingdu.ui.theme.IndustrialTheme.dp
 import io.github.yingdu.ui.theme.IndustrialTheme.dpF
+import io.github.yingdu.ui.theme.TactileMotion
+import kotlin.math.roundToInt
 
 /**
  * V12 主屏顶部栏：
@@ -45,6 +48,8 @@ class TopDeviceBar(context: Context) : LinearLayout(context) {
     init {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
+        clipChildren = false
+        clipToPadding = false
         setPadding(dp(context, 16f), dp(context, 8f), dp(context, 16f), dp(context, 10f))
 
         // 左侧品牌区：扬声器点阵格栅 + UNIMO•
@@ -81,6 +86,8 @@ class TopDeviceBar(context: Context) : LinearLayout(context) {
         val rightRow = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
         }
 
         capsule.apply {
@@ -90,6 +97,7 @@ class TopDeviceBar(context: Context) : LinearLayout(context) {
             isFocusable = true
             setPadding(dp(context, 10f), 0, dp(context, 11f), dp(context, Dimens.SHADOW_CAP_DP))
             setOnClickListener { onCapsuleClick?.invoke() }
+            TactileMotion.attachTactilePress(this, pressTranslationDp = 1.2f, pressScale = 0.968f)
         }
         capsule.addView(
             ledDot,
@@ -137,7 +145,11 @@ class TopDeviceBar(context: Context) : LinearLayout(context) {
 
         settingsButton.apply {
             contentDescription = "系统设置"
-            setOnClickListener { onSettingsClick?.invoke() }
+            setOnClickListener {
+                settingsButton.kickGearRotation()
+                onSettingsClick?.invoke()
+            }
+            TactileMotion.attachTactilePress(this, pressTranslationDp = 1.2f, pressScale = 0.94f)
         }
         rightRow.addView(settingsButton, LayoutParams(dp(context, 34f), dp(context, 36f)))
 
@@ -224,16 +236,53 @@ class TopDeviceBar(context: Context) : LinearLayout(context) {
         }
     }
 
-    /** 在线绿 / 重连琥珀 / 离线灰 指示点。 */
+    /** 在线绿 / 重连琥珀（柔和呼吸） / 离线灰 指示点。 */
     private class StatusLedDotView(context: Context) : View(context) {
         private var linkState: LinkVisualState = LinkVisualState.DISCONNECTED
+        private var pulsePhase: Float = 1f
+        private var pulseAnimator: ValueAnimator? = null
         private val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
         fun setLinkState(state: LinkVisualState) {
             if (linkState == state) return
             linkState = state
+            updatePulse()
             invalidate()
+        }
+
+        private fun updatePulse() {
+            val shouldPulse = linkState == LinkVisualState.CONNECTING || linkState == LinkVisualState.RETRYING
+            if (shouldPulse && TactileMotion.animationsEnabled()) {
+                if (pulseAnimator == null) {
+                    pulseAnimator = ValueAnimator.ofFloat(0.35f, 1f).apply {
+                        duration = 900L
+                        repeatCount = ValueAnimator.INFINITE
+                        repeatMode = ValueAnimator.REVERSE
+                        interpolator = TactileMotion.EASE_OUT_QUINT
+                        addUpdateListener { anim ->
+                            pulsePhase = anim.animatedValue as Float
+                            invalidate()
+                        }
+                        start()
+                    }
+                }
+            } else {
+                pulseAnimator?.cancel()
+                pulseAnimator = null
+                pulsePhase = 1f
+            }
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            updatePulse()
+        }
+
+        override fun onDetachedFromWindow() {
+            pulseAnimator?.cancel()
+            pulseAnimator = null
+            super.onDetachedFromWindow()
         }
 
         override fun onDraw(canvas: Canvas) {
@@ -250,8 +299,9 @@ class TopDeviceBar(context: Context) : LinearLayout(context) {
                 }
 
                 LinkVisualState.RETRYING, LinkVisualState.CONNECTING -> {
-                    glowPaint.color = 0x55F5A623
-                    canvas.drawCircle(cx, cy, dpF(context, 5.2f), glowPaint)
+                    val glowAlpha = (0x66 * pulsePhase).roundToInt().coerceIn(20, 120)
+                    glowPaint.color = (glowAlpha shl 24) or (Colors.RETRY_AMBER and 0x00FFFFFF)
+                    canvas.drawCircle(cx, cy, dpF(context, 4.4f + 1.1f * pulsePhase), glowPaint)
                     corePaint.color = Colors.RETRY_AMBER
                     canvas.drawCircle(cx, cy, coreR, corePaint)
                 }
@@ -304,9 +354,11 @@ class TopDeviceBar(context: Context) : LinearLayout(context) {
         }
     }
 
-    /** 右上角圆形系统设置按钮（⚙）。 */
+    /** 右上角圆形系统设置按钮（⚙，轻按带微旋阻尼机械感）。 */
     private class SystemGearButton(context: Context) : FrameLayout(context) {
         private val iconBounds = RectF()
+        private var gearRotation = 0f
+        private var rotateAnimator: ValueAnimator? = null
 
         init {
             isClickable = true
@@ -324,6 +376,27 @@ class TopDeviceBar(context: Context) : LinearLayout(context) {
             )
         }
 
+        fun kickGearRotation() {
+            if (!TactileMotion.animationsEnabled()) return
+            rotateAnimator?.cancel()
+            val start = gearRotation
+            val target = start + 45f
+            rotateAnimator = ValueAnimator.ofFloat(start, target).apply {
+                duration = 280L
+                interpolator = TactileMotion.EASE_OUT_EXPO
+                addUpdateListener { anim ->
+                    gearRotation = (anim.animatedValue as Float) % 360f
+                    invalidate()
+                }
+                start()
+            }
+        }
+
+        override fun onDetachedFromWindow() {
+            rotateAnimator?.cancel()
+            super.onDetachedFromWindow()
+        }
+
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             val iconSize = dpF(context, 16f)
@@ -332,7 +405,10 @@ class TopDeviceBar(context: Context) : LinearLayout(context) {
             val cx = width / 2f
             val cy = (height - shadowPx) / 2f + pressShift
             iconBounds.set(cx - iconSize / 2f, cy - iconSize / 2f, cx + iconSize / 2f, cy + iconSize / 2f)
+            val save = canvas.save()
+            canvas.rotate(gearRotation, cx, cy)
             IndustrialTheme.drawSystemIcon(canvas, iconBounds, SystemIcon.GEAR, Colors.CHARCOAL)
+            canvas.restoreToCount(save)
         }
 
         override fun drawableStateChanged() {

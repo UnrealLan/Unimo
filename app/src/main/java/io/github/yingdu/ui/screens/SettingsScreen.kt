@@ -3,8 +3,6 @@ package io.github.yingdu.ui.screens
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.RectF
-import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.StateListDrawable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -27,6 +25,7 @@ import io.github.yingdu.ui.theme.IndustrialTheme.SystemIcon
 import io.github.yingdu.ui.theme.IndustrialTheme.Type
 import io.github.yingdu.ui.theme.IndustrialTheme.dp
 import io.github.yingdu.ui.theme.IndustrialTheme.dpF
+import io.github.yingdu.ui.theme.TactileMotion
 
 /**
  * V12 独立系统设置页（全屏无 HUD 预览）：
@@ -70,14 +69,17 @@ class SettingsScreen(
 
         val body = LinearLayout(context).apply {
             orientation = VERTICAL
+            clipChildren = false
+            clipToPadding = false
             setPadding(dp(context, 14f), dp(context, 14f), dp(context, 14f), dp(context, 24f))
         }
 
         // 分组 1：应用设置（由 AppRegistry 动态填充）
         body.addView(buildSectionLabel(context, "应用设置"), LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        appSettingsGroup = buildCardGroup(context)
+        val (appCardFrame, appContent) = buildCardGroup(context)
+        appSettingsGroup = appContent
         body.addView(
-            appSettingsGroup,
+            appCardFrame,
             LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
                 bottomMargin = dp(context, 16f)
             },
@@ -85,7 +87,7 @@ class SettingsScreen(
 
         // 分组 2：眼镜设置
         body.addView(buildSectionLabel(context, "眼镜设置"), LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        val glassesGroup = buildCardGroup(context)
+        val (glassesCardFrame, glassesGroup) = buildCardGroup(context)
         val opticsRow = buildMenuRow(
             context = context,
             iconView = SystemMenuIconView(context, SystemIcon.EYE),
@@ -108,7 +110,7 @@ class SettingsScreen(
         firmwareValueLabel = aboutRow.valueView
         glassesGroup.addView(aboutRow.row, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         body.addView(
-            glassesGroup,
+            glassesCardFrame,
             LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
                 bottomMargin = dp(context, 16f)
             },
@@ -116,7 +118,7 @@ class SettingsScreen(
 
         // 分组 3：关于应用
         body.addView(buildSectionLabel(context, "关于应用"), LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        val appGroup = buildCardGroup(context)
+        val (appAboutCardFrame, appGroup) = buildCardGroup(context)
         val legalRow = buildMenuRow(
             context = context,
             iconView = SystemMenuIconView(context, SystemIcon.DOCUMENT),
@@ -161,7 +163,7 @@ class SettingsScreen(
         logCountLabel = logsRow.valueView
         appGroup.addView(logsRow.row, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         body.addView(
-            appGroup,
+            appAboutCardFrame,
             LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
                 bottomMargin = dp(context, 18f)
             },
@@ -188,12 +190,15 @@ class SettingsScreen(
             setPadding(0, 0, 0, dp(context, Dimens.SHADOW_CAP_DP))
             contentDescription = "停止后台连接服务并退出应用"
             setOnClickListener { onShutdownAndExit?.invoke() }
+            TactileMotion.attachTactilePress(this, pressTranslationDp = 1.4f, pressScale = 0.982f)
         }
         body.addView(exitButton, LayoutParams(MATCH_PARENT, dp(context, 48f)))
 
         val scrollView = ScrollView(context).apply {
             isVerticalScrollBarEnabled = false
             isFillViewport = true
+            clipToPadding = false
+            clipChildren = false
             addView(body, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         addView(scrollView, LayoutParams(MATCH_PARENT, 0, 1f))
@@ -293,11 +298,11 @@ class SettingsScreen(
             if (onClick != null) {
                 isClickable = true
                 isFocusable = true
-                background = StateListDrawable().apply {
-                    addState(intArrayOf(android.R.attr.state_pressed), ColorDrawable(Colors.SURFACE_TROUGH))
-                    addState(intArrayOf(), ColorDrawable(0x00000000))
+                background = TactileMotion.rippleRowDrawable(rippleColor = 0x16181C20)
+                setOnClickListener {
+                    TactileMotion.performKeyTap(it)
+                    onClick()
                 }
-                setOnClickListener { onClick() }
             }
         }
 
@@ -368,6 +373,8 @@ internal fun buildSubPageHeader(
     val bar = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
+        clipChildren = false
+        clipToPadding = false
         minimumHeight = dp(context, 52f)
         setPadding(dp(context, 14f), dp(context, 8f), dp(context, 14f), dp(context, 8f))
     }
@@ -375,6 +382,7 @@ internal fun buildSubPageHeader(
     val backBtn = SubBackButton(context).apply {
         contentDescription = "返回"
         setOnClickListener { onBack() }
+        TactileMotion.attachTactilePress(this, pressTranslationDp = 1.2f, pressScale = 0.94f)
     }
     bar.addView(backBtn, LinearLayout.LayoutParams(dp(context, 34f), dp(context, 36f)))
 
@@ -413,6 +421,7 @@ internal fun buildSubPageHeader(
                 pressOffsetDp = 1f,
             )
             setOnClickListener { onRightAction() }
+            TactileMotion.attachTactilePress(this, pressTranslationDp = 1.2f, pressScale = 0.95f)
         }
         bar.addView(actionBtn, LinearLayout.LayoutParams(WRAP_CONTENT, dp(context, 36f)))
     } else {
@@ -437,18 +446,31 @@ internal fun buildSectionLabel(context: Context, text: String): TextView = TextV
     includeFontPadding = false
 }
 
-internal fun buildCardGroup(context: Context): LinearLayout = LinearLayout(context).apply {
-    orientation = LinearLayout.VERTICAL
-    background = IndustrialTheme.tactilePanelDrawable(
-        context = context,
-        fillColor = Colors.CARD_BG,
-        shadowColor = Colors.CARD_SHADOW,
-        radiusDp = Dimens.CARD_RADIUS_DP,
-        shadowOffsetDp = Dimens.SHADOW_CARD_DP,
-        strokeColor = Colors.CARD_BORDER,
-        strokeDp = Dimens.BORDER_DP,
-    )
-    setPadding(0, 0, 0, dp(context, Dimens.SHADOW_CARD_DP))
+/**
+ * 带实体机械底影且内部严格圆角裁剪的分组卡片容器，
+ * 返回 `(外层卡片容器, 内层可添加子行的 LinearLayout)`，确保按压涟漪不溢出圆角边界。
+ */
+internal fun buildCardGroup(context: Context): Pair<FrameLayout, LinearLayout> {
+    val borderPx = dp(context, Dimens.BORDER_DP).coerceAtLeast(1)
+    val shadowPx = dp(context, Dimens.SHADOW_CARD_DP)
+    val outer = FrameLayout(context).apply {
+        background = IndustrialTheme.tactilePanelDrawable(
+            context = context,
+            fillColor = Colors.CARD_BG,
+            shadowColor = Colors.CARD_SHADOW,
+            radiusDp = Dimens.CARD_RADIUS_DP,
+            shadowOffsetDp = Dimens.SHADOW_CARD_DP,
+            strokeColor = Colors.CARD_BORDER,
+            strokeDp = Dimens.BORDER_DP,
+        )
+        setPadding(borderPx, borderPx, borderPx, borderPx + shadowPx)
+    }
+    val inner = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        TactileMotion.applyRoundedClip(this, (Dimens.CARD_RADIUS_DP - Dimens.BORDER_DP).coerceAtLeast(4f))
+    }
+    outer.addView(inner, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+    return outer to inner
 }
 
 internal fun buildSoftDivider(context: Context): View = View(context).apply {

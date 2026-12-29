@@ -27,6 +27,7 @@ import io.github.yingdu.ui.theme.IndustrialTheme.Dimens
 import io.github.yingdu.ui.theme.IndustrialTheme.Type
 import io.github.yingdu.ui.theme.IndustrialTheme.dp
 import io.github.yingdu.ui.theme.IndustrialTheme.dpF
+import io.github.yingdu.ui.theme.TactileMotion
 import io.github.yingdu.ui.widgets.HardwareKeyBar
 import io.github.yingdu.ui.widgets.HudWaveguideView
 import io.github.yingdu.ui.widgets.LedBrightnessBar
@@ -55,6 +56,8 @@ class HomeScreen(context: Context) : FrameLayout(context) {
     var onSendPopup: ((String) -> Unit)? = null
     var onToastRequest: ((String) -> Unit)? = null
 
+    val isBrightnessDragging: Boolean get() = brightnessBar.isDragging
+
     private val topBar = TopDeviceBar(context)
     private val hudView = HudWaveguideView(context)
     private val brightnessBar = LedBrightnessBar(context)
@@ -68,7 +71,7 @@ class HomeScreen(context: Context) : FrameLayout(context) {
     private val cartridgeViews = linkedMapOf<String, SymbolCartridgeView>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val hideToastRunnable = Runnable {
-        toastPill.visibility = GONE
+        TactileMotion.animateToastHide(toastPill)
     }
 
     private var lastUiState: UnimoUiState? = null
@@ -172,22 +175,29 @@ class HomeScreen(context: Context) : FrameLayout(context) {
         // 4. 可滚动主体：双列符号卡带 + 底部单行 POP ↗ 输入条（无底栏）
         val body = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
             setPadding(dp(context, 14f), 0, dp(context, 14f), dp(context, 18f))
         }
 
-        cartridgeGrid.orientation = LinearLayout.VERTICAL
+        cartridgeGrid.apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+        }
         body.addView(cartridgeGrid, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
+        val popBarBg = IndustrialTheme.roundedRectDrawable(
+            context = context,
+            fillColor = Colors.CARD_BG,
+            radiusDp = Dimens.POP_RADIUS_DP,
+            strokeColor = Colors.CARD_BORDER,
+            strokeDp = Dimens.BORDER_DP,
+        )
         val popBar = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = IndustrialTheme.roundedRectDrawable(
-                context = context,
-                fillColor = Colors.CARD_BG,
-                radiusDp = Dimens.POP_RADIUS_DP,
-                strokeColor = Colors.CARD_BORDER,
-                strokeDp = Dimens.BORDER_DP,
-            )
+            background = popBarBg
             setPadding(dp(context, 12f), 0, dp(context, 6f), 0)
         }
 
@@ -201,6 +211,12 @@ class HomeScreen(context: Context) : FrameLayout(context) {
             inputType = InputType.TYPE_CLASS_TEXT
             imeOptions = EditorInfo.IME_ACTION_SEND
             setPadding(0, 0, dp(context, 8f), 0)
+            setOnFocusChangeListener { _, hasFocus ->
+                popBarBg.setStroke(
+                    dp(context, if (hasFocus) 1.8f else Dimens.BORDER_DP).coerceAtLeast(1),
+                    if (hasFocus) Colors.CHARCOAL else Colors.CARD_BORDER,
+                )
+            }
             setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_SEND) {
                     dispatchPopup()
@@ -220,28 +236,35 @@ class HomeScreen(context: Context) : FrameLayout(context) {
             gravity = Gravity.CENTER
             includeFontPadding = false
             setPadding(dp(context, 12f), 0, dp(context, 12f), 0)
-            background = IndustrialTheme.roundedRectDrawable(
-                context = context,
-                fillColor = Colors.SIGNAL_ORANGE,
-                radiusDp = Dimens.PILL_RADIUS_DP,
+            background = TactileMotion.roundedRippleDrawable(
+                content = IndustrialTheme.roundedRectDrawable(
+                    context = context,
+                    fillColor = Colors.SIGNAL_ORANGE,
+                    radiusDp = Dimens.PILL_RADIUS_DP,
+                ),
+                radiusPx = dpF(context, 16f),
+                rippleColor = 0x33FFFFFF,
             )
             isClickable = true
             isFocusable = true
             contentDescription = "发送眼镜原生弹窗"
             setOnClickListener { dispatchPopup() }
+            TactileMotion.attachTactilePress(this, pressTranslationDp = 1f, pressScale = 0.94f)
         }
-        popBar.addView(popupButton, LinearLayout.LayoutParams(WRAP_CONTENT, dp(context, 30f)))
+        popBar.addView(popupButton, LinearLayout.LayoutParams(WRAP_CONTENT, dp(context, 32f)))
 
         body.addView(
             popBar,
             LinearLayout.LayoutParams(MATCH_PARENT, dp(context, 46f)).apply {
-                topMargin = dp(context, 10f)
+                topMargin = dp(context, 12f)
             },
         )
 
         val scrollView = ScrollView(context).apply {
             isVerticalScrollBarEnabled = false
             isFillViewport = true
+            clipToPadding = false
+            clipChildren = false
             addView(body, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         mainColumn.addView(scrollView, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
@@ -281,6 +304,8 @@ class HomeScreen(context: Context) : FrameLayout(context) {
         rows.forEachIndexed { rowIndex, pair ->
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
+                clipChildren = false
+                clipToPadding = false
             }
             val first = createCartridge(pair[0])
             row.addView(
@@ -342,11 +367,41 @@ class HomeScreen(context: Context) : FrameLayout(context) {
 
     fun setErrorBanner(message: String?) {
         if (message.isNullOrBlank()) {
-            errorBanner.text = ""
-            errorBanner.visibility = GONE
+            if (errorBanner.visibility == VISIBLE) {
+                errorBanner.animate().cancel()
+                if (TactileMotion.animationsEnabled()) {
+                    errorBanner.animate()
+                        .alpha(0f)
+                        .setDuration(140L)
+                        .setInterpolator(TactileMotion.EASE_OUT_QUINT)
+                        .withEndAction {
+                            errorBanner.text = ""
+                            errorBanner.visibility = GONE
+                            errorBanner.alpha = 1f
+                        }
+                        .start()
+                } else {
+                    errorBanner.text = ""
+                    errorBanner.visibility = GONE
+                }
+            }
         } else {
+            val wasGone = errorBanner.visibility != VISIBLE
             errorBanner.text = message
-            errorBanner.visibility = VISIBLE
+            if (wasGone) {
+                errorBanner.animate().cancel()
+                errorBanner.visibility = VISIBLE
+                if (TactileMotion.animationsEnabled()) {
+                    errorBanner.alpha = 0f
+                    errorBanner.translationY = -dpF(context, 6f)
+                    errorBanner.animate()
+                        .alpha(1f)
+                        .translationY(0f)
+                        .setDuration(190L)
+                        .setInterpolator(TactileMotion.EASE_OUT_EXPO)
+                        .start()
+                }
+            }
         }
     }
 
@@ -358,8 +413,7 @@ class HomeScreen(context: Context) : FrameLayout(context) {
             return
         }
         mainHandler.removeCallbacks(hideToastRunnable)
-        toastPill.text = message
-        toastPill.visibility = VISIBLE
+        TactileMotion.animateToastShow(toastPill, message)
         mainHandler.postDelayed(hideToastRunnable, TOAST_DURATION_MS)
     }
 
