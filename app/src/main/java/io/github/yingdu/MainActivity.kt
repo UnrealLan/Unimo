@@ -3,7 +3,6 @@ package io.github.yingdu
 import android.Manifest.permission.BLUETOOTH_CONNECT
 import android.Manifest.permission.POST_NOTIFICATIONS
 import android.app.Activity
-import android.app.AlertDialog
 import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
@@ -20,12 +19,20 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
+import android.widget.TextView
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import io.github.yingdu.api.DisplayAxis
 import io.github.yingdu.api.GlassesError
 import io.github.yingdu.api.GlassesException
 import io.github.yingdu.api.GlassesListener
@@ -37,33 +44,52 @@ import io.github.yingdu.appcore.AppModule
 import io.github.yingdu.appcore.AppRegistry
 import io.github.yingdu.appcore.CoordinatorState
 import io.github.yingdu.appcore.ToggleOutcome
+import io.github.yingdu.features.ChecklistModule
 import io.github.yingdu.features.HelloGlassesModule
+import io.github.yingdu.features.SharedPreferencesChecklistRepository
 import io.github.yingdu.features.TestPatternModule
+import io.github.yingdu.ui.router.ScreenRoute
+import io.github.yingdu.ui.router.ScreenRouter
+import io.github.yingdu.ui.screens.AboutGlassesScreen
+import io.github.yingdu.ui.screens.EventLogsScreen
 import io.github.yingdu.ui.screens.HomeScreen
+import io.github.yingdu.ui.screens.OpticsPositionScreen
+import io.github.yingdu.ui.screens.SettingsScreen
 import io.github.yingdu.ui.state.EventLogStore
 import io.github.yingdu.ui.state.PendingControlState
 import io.github.yingdu.ui.state.UiStateMapper
 import io.github.yingdu.ui.theme.IndustrialTheme
+import io.github.yingdu.ui.theme.IndustrialTheme.Colors
+import io.github.yingdu.ui.theme.IndustrialTheme.Dimens
+import io.github.yingdu.ui.theme.IndustrialTheme.Type
+import io.github.yingdu.ui.theme.IndustrialTheme.dp
+import io.github.yingdu.ui.theme.IndustrialTheme.dpF
 import io.github.yingdu.ui.widgets.DevicePickerSheet
 
 /**
  * Unimo 单 Activity 宿主：
  * - 暖沙浅色状态栏与深色系统图标（适配 WindowInsets 与软键盘）；
+ * - 内置单 Activity 路由栈（[ScreenRouter]）承载主屏、系统设置及全部无 HUD 子页，
+ *   切页不触发 `onStop()`/`detach()`，确保眼镜画面（如 `02 测试图`）在视场校准期间持续在线；
  * - 冷启动仅绑定 GlassesService 不自动连接，用户手选经典蓝牙眼镜后才发起连接；
  * - 全量会话调用与回调严格在主线程执行，保留权限申请与 `detach`/`shutdown` 生命周期。
  */
 class MainActivity : Activity(), ServiceConnection, GlassesListener {
 
     private lateinit var rootContainer: FrameLayout
+    private lateinit var routerContainer: FrameLayout
+    private lateinit var toastPill: TextView
     private lateinit var homeScreen: HomeScreen
+    private lateinit var settingsScreen: SettingsScreen
+    private lateinit var opticsScreen: OpticsPositionScreen
+    private lateinit var aboutGlassesScreen: AboutGlassesScreen
+    private lateinit var eventLogsScreen: EventLogsScreen
+    private lateinit var screenRouter: ScreenRouter
     private lateinit var devicePicker: DevicePickerSheet
+    private lateinit var checklistModule: ChecklistModule
+    private lateinit var registry: AppRegistry
+    private lateinit var versionName: String
 
-    private val registry = AppRegistry(
-        listOf(
-            HelloGlassesModule,
-            TestPatternModule,
-        ),
-    )
     private val eventLog = EventLogStore()
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -72,42 +98,125 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
     private var coordinator: AppCoordinator? = null
     private var previous: GlassesSnapshot? = null
     private var pendingControl: PendingControlState = PendingControlState.EMPTY
-    private var systemDialog: AlertDialog? = null
     private var lastAppSendFailed = false
+    private var backCallback: OnBackInvokedCallback? = null
+    private var backCallbackRegistered = false
 
     private val pendingExpiryRunnable = Runnable {
         val snap = session?.snapshot
-        if (snap != null) {
-            pendingControl = pendingControl.reconcile(snap, SystemClock.uptimeMillis())
+        pendingControl = if (snap != null) {
+            pendingControl.reconcile(snap, SystemClock.uptimeMillis())
         } else {
-            pendingControl = PendingControlState.EMPTY
+            PendingControlState.EMPTY
         }
         refresh()
         schedulePendingExpiry()
     }
 
+    private val hideToastRunnable = Runnable {
+        toastPill.visibility = View.GONE
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureWindowChrome()
+        versionName = resolveVersionName()
+
+        checklistModule = ChecklistModule(
+            repository = SharedPreferencesChecklistRepository(this),
+            onToast = ::showToast,
+            onItemsChanged = ::handleChecklistUpdated,
+        )
+        registry = AppRegistry(
+            listOf(
+                HelloGlassesModule,
+                TestPatternModule,
+                checklistModule,
+            ),
+        )
 
         rootContainer = FrameLayout(this).apply {
-            setBackgroundColor(IndustrialTheme.Colors.SANDSTONE_BG)
+            setBackgroundColor(Colors.SANDSTONE_BG)
         }
+        routerContainer = FrameLayout(this).apply {
+            setBackgroundColor(Colors.SANDSTONE_BG)
+        }
+
         homeScreen = HomeScreen(this).apply {
             setModules(registry.modules)
+            onToastRequest = ::showToast
         }
+        settingsScreen = SettingsScreen(this, versionName).apply {
+            setConfigurableModules(registry.configurableModules())
+        }
+        opticsScreen = OpticsPositionScreen(this)
+        aboutGlassesScreen = AboutGlassesScreen(this)
+        eventLogsScreen = EventLogsScreen(this)
         devicePicker = DevicePickerSheet(this)
 
-        rootContainer.addView(homeScreen, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        screenRouter = ScreenRouter(
+            container = routerContainer,
+            viewFactory = ::createRouteView,
+            onRouteChanged = { _, _ ->
+                hideSoftKeyboard()
+                refresh()
+            },
+            onCanGoBackChanged = ::syncBackCallback,
+        )
+
+        toastPill = TextView(this).apply {
+            visibility = View.GONE
+            typeface = Type.SANS_BOLD
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(Colors.INK_ON_DARK)
+            gravity = Gravity.CENTER
+            setPadding(dp(this@MainActivity, 14f), dp(this@MainActivity, 7f), dp(this@MainActivity, 14f), dp(this@MainActivity, 7f))
+            background = IndustrialTheme.roundedRectDrawable(
+                context = this@MainActivity,
+                fillColor = Colors.CHARCOAL,
+                radiusDp = Dimens.PILL_RADIUS_DP,
+            )
+            elevation = dpF(this@MainActivity, 8f)
+        }
+
+        rootContainer.addView(routerContainer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        rootContainer.addView(
+            toastPill,
+            FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                topMargin = dp(this@MainActivity, 54f)
+            },
+        )
         applySystemInsets(rootContainer)
         setContentView(rootContainer)
 
         bindHomeActions()
+        bindSettingsAndSubPageActions()
         refresh()
     }
 
+    private fun createRouteView(route: ScreenRoute): View? = when (route) {
+        ScreenRoute.Home -> homeScreen
+        ScreenRoute.Settings -> settingsScreen
+        ScreenRoute.OpticsPosition -> opticsScreen
+        ScreenRoute.AboutGlasses -> aboutGlassesScreen
+        ScreenRoute.EventLogs -> eventLogsScreen
+        is ScreenRoute.AppConfig -> {
+            val currentSession = session
+            if (currentSession == null) {
+                showToast("正在绑定连接服务")
+                null
+            } else {
+                registry.findById(route.moduleId)?.createConfigScreen(
+                    context = this,
+                    session = currentSession,
+                    onBack = { screenRouter.pop() },
+                )
+            }
+        }
+    }
+
     private fun configureWindowChrome() {
-        window.setBackgroundDrawable(ColorDrawable(IndustrialTheme.Colors.SANDSTONE_BG))
+        window.setBackgroundDrawable(ColorDrawable(Colors.SANDSTONE_BG))
         @Suppress("DEPRECATION")
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
 
@@ -128,9 +237,9 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
             }
         } else {
             @Suppress("DEPRECATION")
-            window.statusBarColor = IndustrialTheme.Colors.SANDSTONE_BG
+            window.statusBarColor = Colors.SANDSTONE_BG
             @Suppress("DEPRECATION")
-            window.navigationBarColor = IndustrialTheme.Colors.SANDSTONE_BG
+            window.navigationBarColor = Colors.SANDSTONE_BG
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility =
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
@@ -157,7 +266,7 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
 
     private fun bindHomeActions() {
         homeScreen.onCapsuleClick = { handleCapsuleClick() }
-        homeScreen.onSettingsClick = { showInterimSystemMenu() }
+        homeScreen.onSettingsClick = { screenRouter.push(ScreenRoute.Settings) }
         homeScreen.onHudQuitClick = { handleHudQuit() }
         homeScreen.onBrightnessCommit = { level, isFinal, shouldWrite ->
             handleBrightnessCommit(level, isFinal, shouldWrite)
@@ -189,6 +298,86 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
         }
         homeScreen.onModuleClick = { module -> handleModuleClick(module) }
         homeScreen.onSendPopup = { text -> handleSendPopup(text) }
+    }
+
+    private fun bindSettingsAndSubPageActions() {
+        settingsScreen.onBack = { screenRouter.pop() }
+        settingsScreen.onOpenAppConfig = { module ->
+            screenRouter.push(ScreenRoute.AppConfig(module.id))
+        }
+        settingsScreen.onOpenOptics = { screenRouter.push(ScreenRoute.OpticsPosition) }
+        settingsScreen.onOpenAboutGlasses = { screenRouter.push(ScreenRoute.AboutGlasses) }
+        settingsScreen.onOpenLegal = { Legal.show(this) }
+        settingsScreen.onCheckUpdate = {
+            showToast("当前已是最新版本 v$versionName（离线版）")
+        }
+        settingsScreen.onOpenLogs = { screenRouter.push(ScreenRoute.EventLogs) }
+        settingsScreen.onShutdownAndExit = {
+            detach(shutdown = true)
+            finish()
+        }
+
+        opticsScreen.onBack = { screenRouter.pop() }
+        opticsScreen.onDisplayCommit = { writes, distance, height, isFinal ->
+            handleDisplayCommit(writes, distance, height, isFinal)
+        }
+        opticsScreen.onDisabledInteraction = {
+            showToast("请先连接眼镜")
+        }
+
+        aboutGlassesScreen.onBack = { screenRouter.pop() }
+        aboutGlassesScreen.onBluetoothPermissionClick = {
+            if (Build.VERSION.SDK_INT >= 31 && !allowed(BLUETOOTH_CONNECT)) {
+                requestPermissions(arrayOf(BLUETOOTH_CONNECT), REQUEST_BT)
+            } else {
+                openSettings(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:$packageName"),
+                    ),
+                )
+            }
+        }
+        aboutGlassesScreen.onNotificationPermissionClick = {
+            requestOrOpenNotifications()
+        }
+        aboutGlassesScreen.onForgetDevice = {
+            session?.forgetDevice()
+            eventLog.record("FORGET_DEVICE")
+            showToast("已忘记本地记忆设备")
+            refresh()
+        }
+
+        eventLogsScreen.onBack = { screenRouter.pop() }
+        eventLogsScreen.onClearLogs = {
+            eventLog.clear()
+            showToast("日志已清空")
+            refresh()
+        }
+    }
+
+    private fun syncBackCallback(canGoBack: Boolean) {
+        if (Build.VERSION.SDK_INT < 33) return
+        if (canGoBack && !backCallbackRegistered) {
+            val cb = backCallback ?: OnBackInvokedCallback {
+                screenRouter.pop()
+            }.also { backCallback = it }
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                cb,
+            )
+            backCallbackRegistered = true
+        } else if (!canGoBack && backCallbackRegistered) {
+            backCallback?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
+            backCallbackRegistered = false
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (::screenRouter.isInitialized && screenRouter.pop()) return
+        @Suppress("DEPRECATION")
+        super.onBackPressed()
     }
 
     override fun onStart() {
@@ -241,10 +430,18 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
         super.onStop()
     }
 
+    override fun onDestroy() {
+        mainHandler.removeCallbacks(hideToastRunnable)
+        mainHandler.removeCallbacks(pendingExpiryRunnable)
+        if (Build.VERSION.SDK_INT >= 33 && backCallbackRegistered) {
+            backCallback?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
+            backCallbackRegistered = false
+        }
+        super.onDestroy()
+    }
+
     private fun detach(shutdown: Boolean = false) {
         devicePicker.dismiss()
-        systemDialog?.dismiss()
-        systemDialog = null
         mainHandler.removeCallbacks(pendingExpiryRunnable)
         pendingControl = PendingControlState.EMPTY
 
@@ -262,6 +459,9 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
     private fun allowed(permission: String): Boolean =
         checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
+    private fun bluetoothGranted(): Boolean =
+        Build.VERSION.SDK_INT < 31 || allowed(BLUETOOTH_CONNECT)
+
     private fun notificationsEnabled(): Boolean =
         getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
 
@@ -274,13 +474,21 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
 
     private fun refresh() {
         val snap = session?.snapshot
-        if (snap != null) {
-            pendingControl = pendingControl.reconcile(snap, SystemClock.uptimeMillis())
+        pendingControl = if (snap != null) {
+            pendingControl.reconcile(snap, SystemClock.uptimeMillis())
         } else {
-            pendingControl = PendingControlState.EMPTY
+            PendingControlState.EMPTY
         }
         val ui = currentUiState()
         homeScreen.render(ui, coordinator?.state ?: CoordinatorState())
+        settingsScreen.render(ui, eventLog.size)
+        opticsScreen.render(ui.optics)
+        aboutGlassesScreen.render(
+            top = ui.top,
+            bluetoothGranted = bluetoothGranted(),
+            notificationsEnabled = notificationsEnabled(),
+        )
+        eventLogsScreen.render(eventLog.formatAll(), eventLog.size)
     }
 
     private fun schedulePendingExpiry() {
@@ -298,7 +506,7 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
 
     private fun handleCapsuleClick() {
         val current = session ?: run {
-            homeScreen.showToast("正在绑定连接服务")
+            showToast("正在绑定连接服务")
             return
         }
         val ui = currentUiState()
@@ -307,14 +515,15 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
                 top = ui.top,
                 onDisconnect = {
                     current.disconnect()
-                    homeScreen.showToast("正在断开连接")
+                    showToast("正在断开连接")
                     refresh()
                 },
                 onOpenBluetoothSettings = { openSettings(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) },
                 onForgetDevice = {
                     current.forgetDevice()
                     eventLog.record("FORGET_DEVICE")
-                    homeScreen.showToast("已忘记本地记忆设备")
+                    showToast("已忘记本地记忆设备")
+                    refresh()
                 },
             )
             return
@@ -338,12 +547,12 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
             onSelectDevice = { device ->
                 current.connect(device).onSuccess {
                     homeScreen.setErrorBanner(null)
-                    homeScreen.showToast("正在连接眼镜…")
+                    showToast("正在连接眼镜…")
                 }.onFailure(::failed)
                 refresh()
             },
             onBleBlocked = {
-                homeScreen.showToast("请避开 _BLE 条目，改选经典蓝牙眼镜")
+                showToast("请避开 _BLE 条目，改选经典蓝牙眼镜")
             },
             onOpenBluetoothSettings = {
                 openSettings(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
@@ -378,6 +587,43 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
         }
     }
 
+    private fun handleDisplayCommit(
+        writes: List<Pair<DisplayAxis, Int>>,
+        finalDistance: Int?,
+        finalHeight: Int?,
+        isFinal: Boolean,
+    ) {
+        val current = session ?: return
+        val now = SystemClock.uptimeMillis()
+        var writeFailed = false
+
+        for ((axis, level) in writes) {
+            current.setDisplayLevel(axis, level).onSuccess {
+                homeScreen.setErrorBanner(null)
+                pendingControl = pendingControl.withDisplay(axis, level, now)
+            }.onFailure { cause ->
+                writeFailed = true
+                pendingControl = pendingControl.clearDisplay(axis)
+                failed(cause)
+            }
+        }
+
+        if (!writeFailed && isFinal) {
+            if (writes.isEmpty()) {
+                // 节流末帧已下发过最终值，松手时延续一次收敛窗口并记录脱敏日志
+                if (finalDistance != null && pendingControl.distance != null) {
+                    pendingControl = pendingControl.withDisplay(DisplayAxis.DISTANCE, finalDistance, now)
+                }
+                if (finalHeight != null && pendingControl.height != null) {
+                    pendingControl = pendingControl.withDisplay(DisplayAxis.HEIGHT, finalHeight, now)
+                }
+            }
+            eventLog.recordOptics(finalDistance, finalHeight)
+        }
+        schedulePendingExpiry()
+        refresh()
+    }
+
     private fun handleSettingToggle(
         key: GlassesSetting,
         nextValue: Boolean,
@@ -390,7 +636,7 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
             pendingControl = pendingControl.withSetting(key, nextValue, SystemClock.uptimeMillis())
             schedulePendingExpiry()
             eventLog.recordSetting(key, nextValue)
-            homeScreen.showToast(if (nextValue) onToast else offToast)
+            showToast(if (nextValue) onToast else offToast)
             refresh()
         }.onFailure { cause ->
             pendingControl = pendingControl.clearSetting(key)
@@ -402,14 +648,14 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
         val coord = coordinator ?: return
         val micUi = currentUiState().keys.mic
         if (!micUi.enabled) {
-            homeScreen.showToast("眼镜麦克风不可用")
+            showToast("眼镜麦克风不可用")
             return
         }
         val nextOn = micUi.nextCommandValue
         coord.setMicEnabled(nextOn).onSuccess {
             homeScreen.setErrorBanner(null)
             eventLog.recordMic(active = nextOn)
-            homeScreen.showToast(if (nextOn) "麦克风已开 · 断线停麦" else "麦克风已关")
+            showToast(if (nextOn) "麦克风已开 · 断线停麦" else "麦克风已关")
             refresh()
         }.onFailure(::failed)
     }
@@ -417,7 +663,7 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
     private fun handleModuleClick(module: AppModule) {
         val current = session
         if (current == null || !current.snapshot.ready) {
-            homeScreen.showToast("请先连接眼镜")
+            showToast("请先连接眼镜")
             return
         }
         val coord = coordinator ?: return
@@ -437,7 +683,7 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
                 if (!lastAppSendFailed) {
                     homeScreen.setErrorBanner(null)
                     eventLog.recordAppOpened(module.slotLabel, module.shortTitle)
-                    homeScreen.showToast(
+                    showToast(
                         if (module.requiresMic) "已开麦 · 断线自动停"
                         else "${module.slotLabel} ${module.shortTitle}",
                     )
@@ -451,7 +697,7 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
                 ToggleOutcome.OPENED -> if (!lastAppSendFailed) {
                     homeScreen.setErrorBanner(null)
                     eventLog.recordAppOpened(module.slotLabel, module.shortTitle)
-                    homeScreen.showToast(
+                    showToast(
                         if (module.requiresMic) "已开麦 · 断线自动停"
                         else "${module.slotLabel} ${module.shortTitle}",
                     )
@@ -460,11 +706,24 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
                 ToggleOutcome.QUIT -> {
                     homeScreen.setErrorBanner(null)
                     eventLog.recordDisplayQuit(canceledResend = false)
-                    homeScreen.showToast("已退出显示")
+                    showToast("已退出显示")
                 }
             }
             refresh()
         }.onFailure(::failed)
+    }
+
+    private fun handleChecklistUpdated() {
+        val current = session
+        val coord = coordinator
+        if (current != null &&
+            current.snapshot.ready &&
+            coord?.state?.activeModuleId == checklistModule.id &&
+            !currentUiState().keys.isScreenOff
+        ) {
+            coord.open(checklistModule)
+            refresh()
+        }
     }
 
     private fun handleHudQuit() {
@@ -473,7 +732,7 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
         coord.quitDisplay().onSuccess {
             homeScreen.setErrorBanner(null)
             eventLog.recordDisplayQuit(canceledResend = isCancelResend)
-            homeScreen.showToast(if (isCancelResend) "已取消重发" else "已退出显示")
+            showToast(if (isCancelResend) "已取消重发" else "已退出显示")
             refresh()
         }.onFailure(::failed)
     }
@@ -481,58 +740,19 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
     private fun handleSendPopup(text: String) {
         val current = session
         if (current == null || !current.snapshot.ready) {
-            homeScreen.showToast("请先连接眼镜")
+            showToast("请先连接眼镜")
             return
         }
         current.popup(title = "Unimo", text = text).onSuccess {
             homeScreen.setErrorBanner(null)
             eventLog.recordPopup(accepted = true)
             homeScreen.clearPopupInput()
-            homeScreen.showToast("原生弹窗已发送")
+            showToast("原生弹窗已发送")
+            refresh()
         }.onFailure { cause ->
             eventLog.recordPopup(accepted = false)
             failed(cause)
         }
-    }
-
-    /** Phase 2 系统入口菜单（Phase 3 将整体替换为独立无 HUD 系统设置路由栈）。 */
-    private fun showInterimSystemMenu() {
-        systemDialog?.dismiss()
-        val notifyStatus = if (notificationsEnabled()) "已开启" else "未开启"
-        val items = arrayOf(
-            "蓝牙设置",
-            "保活通知（$notifyStatus）",
-            "应用权限设置",
-            "忘记记忆设备",
-            "开源许可与隐私",
-            "停止服务并退出",
-        )
-        systemDialog = AlertDialog.Builder(this)
-            .setTitle("系统设置")
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> openSettings(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-                    1 -> requestOrOpenNotifications()
-                    2 -> openSettings(
-                        Intent(
-                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            Uri.parse("package:$packageName"),
-                        ),
-                    )
-                    3 -> {
-                        session?.forgetDevice()
-                        eventLog.record("FORGET_DEVICE")
-                        homeScreen.showToast("已忘记本地记忆设备")
-                    }
-                    4 -> Legal.show(this)
-                    5 -> {
-                        detach(shutdown = true)
-                        finish()
-                    }
-                }
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
     }
 
     private fun requestOrOpenNotifications() {
@@ -559,10 +779,13 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
                 homeScreen.setErrorBanner(null)
                 eventLog.record("BT_PERMISSION_OK")
                 val current = session
-                if (current != null && UiStateMapper.isIdle(current.snapshot)) {
+                if (screenRouter.current == ScreenRoute.Home &&
+                    current != null &&
+                    UiStateMapper.isIdle(current.snapshot)
+                ) {
                     openPairedDeviceSheet(current)
                 } else {
-                    homeScreen.showToast("蓝牙已授权，请选择设备")
+                    showToast("蓝牙已授权")
                 }
             } else {
                 onError(GlassesError.PERMISSION)
@@ -570,7 +793,7 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
 
             REQUEST_NOTIFY -> if (granted) {
                 eventLog.record("NOTIFY_PERMISSION_OK")
-                homeScreen.showToast("已允许连接通知")
+                showToast("已允许连接通知")
             } else {
                 warn("通知未授权，仍可连接。可在应用设置中开启。")
             }
@@ -601,6 +824,7 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
 
     override fun onInput(input: GlassesInput) {
         eventLog.recordInput(input)
+        refresh()
     }
 
     override fun onPageLost(appId: Int) {
@@ -610,7 +834,8 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
 
     override fun onTwsReconnected() {
         eventLog.record("TWS_RECONNECTED")
-        homeScreen.showToast("左右镜腿已重新互联")
+        showToast("左右镜腿已重新互联")
+        refresh()
     }
 
     override fun onError(error: GlassesError) {
@@ -631,11 +856,39 @@ class MainActivity : Activity(), ServiceConnection, GlassesListener {
 
     private fun warn(reason: String) {
         homeScreen.setErrorBanner(reason)
-        homeScreen.showToast(reason)
+        showToast(reason)
+    }
+
+    private fun showToast(message: String) {
+        if (message.isBlank()) return
+        mainHandler.removeCallbacks(hideToastRunnable)
+        toastPill.text = message
+        toastPill.visibility = View.VISIBLE
+        mainHandler.postDelayed(hideToastRunnable, TOAST_DURATION_MS)
+    }
+
+    private fun hideSoftKeyboard() {
+        val focused = currentFocus ?: return
+        focused.clearFocus()
+        getSystemService(InputMethodManager::class.java)
+            ?.hideSoftInputFromWindow(focused.windowToken, 0)
+    }
+
+    private fun resolveVersionName(): String = try {
+        val info = if (Build.VERSION.SDK_INT >= 33) {
+            packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(packageName, 0)
+        }
+        info.versionName?.takeIf { it.isNotBlank() } ?: "0.1.0"
+    } catch (_: PackageManager.NameNotFoundException) {
+        "0.1.0"
     }
 
     private companion object {
         const val REQUEST_BT = 1
         const val REQUEST_NOTIFY = 2
+        const val TOAST_DURATION_MS = 1_600L
     }
 }

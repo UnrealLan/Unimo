@@ -53,6 +53,7 @@ class HomeScreen(context: Context) : FrameLayout(context) {
     var onDisplayPowerClick: (() -> Unit)? = null
     var onModuleClick: ((AppModule) -> Unit)? = null
     var onSendPopup: ((String) -> Unit)? = null
+    var onToastRequest: ((String) -> Unit)? = null
 
     private val topBar = TopDeviceBar(context)
     private val hudView = HudWaveguideView(context)
@@ -351,6 +352,11 @@ class HomeScreen(context: Context) : FrameLayout(context) {
 
     fun showToast(message: String) {
         if (message.isBlank()) return
+        val delegated = onToastRequest
+        if (delegated != null) {
+            delegated(message)
+            return
+        }
         mainHandler.removeCallbacks(hideToastRunnable)
         toastPill.text = message
         toastPill.visibility = VISIBLE
