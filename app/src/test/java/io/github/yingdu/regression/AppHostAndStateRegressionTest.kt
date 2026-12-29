@@ -1,15 +1,31 @@
-package io.github.yingdu.sample
+package io.github.yingdu.regression
 
 import io.github.yingdu.DisplayPage
 import io.github.yingdu.GlassesInput
 import io.github.yingdu.LinkState
-import io.github.yingdu.api.*
+import io.github.yingdu.api.AppHost
+import io.github.yingdu.api.DisplayAxis
+import io.github.yingdu.api.GlassesError
+import io.github.yingdu.api.GlassesListener
+import io.github.yingdu.api.GlassesSession
+import io.github.yingdu.api.GlassesSetting
+import io.github.yingdu.api.GlassesSnapshot
+import io.github.yingdu.api.PairedDevice
 import io.github.yingdu.features.HelloGlasses
-import org.junit.Assert.*
+import io.github.yingdu.ui.state.UiStateMapper
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class ExampleTest {
-    private val session = ExampleSession()
+/**
+ * 原 `sample/ExampleTest.kt` 无损迁移的回归测试集：
+ * 验证 `AppHost` + `HelloGlasses` 最小权限交互与 `UiStateMapper` 状态/脱敏语义。
+ */
+class AppHostAndStateRegressionTest {
+    private val session = StrictGreetingSession()
     private val host = AppHost(session)
     private val hello = HelloGlasses(session) { it.getOrThrow() }
 
@@ -56,35 +72,35 @@ class ExampleTest {
         host.open(hello).getOrThrow()
         val waiting = GlassesSnapshot(retry = 2)
         session.listener!!.onSnapshot(waiting)
-        assertFalse(waiting.idle)
-        assertEquals("等待第 2 次重连", waiting.stage())
+        assertFalse(UiStateMapper.isIdle(waiting))
+        assertEquals("等待第 2 次重连", UiStateMapper.stageLabel(waiting))
         assertEquals(0, session.exits)
         host.quit()
         assertEquals(1, session.exits)
-        assertTrue(GlassesSnapshot().idle)
+        assertTrue(UiStateMapper.isIdle(GlassesSnapshot()))
     }
 
     @Test fun unknownReportsAndZeroBatteryRemainDistinct() {
         val value = GlassesSnapshot(LinkState.READY)
-        assertTrue(value.details().contains("电量 —"))
-        assertTrue(value.details().contains("充电状态未知"))
-        val info = value.copy(battery = 0, charging = false, firmware = "1.2").details()
+        assertTrue(UiStateMapper.detailsText(value).contains("电量 —"))
+        assertTrue(UiStateMapper.detailsText(value).contains("充电状态未知"))
+        val info = UiStateMapper.detailsText(value.copy(battery = 0, charging = false, firmware = "1.2"))
         assertEquals("电量 0%  ·  未充电\n固件 1.2", info)
-        assertEquals("正在断开", value.copy(disconnecting = true).stage())
+        assertEquals("正在断开", UiStateMapper.stageLabel(value.copy(disconnecting = true)))
     }
 
     @Test fun redactAddressesAndKeepNamesOutOfStageEvents() {
-        assertEquals("未命名设备", deviceLabel("AB:CD:00:11:22:33"))
-        assertEquals("Nimo", deviceLabel("Nimo ab-cd-00-11-22-33"))
-        assertEquals("未命名设备", deviceLabel("abcd00112233"))
+        assertEquals("未命名设备", UiStateMapper.sanitizeDeviceLabel("AB:CD:00:11:22:33"))
+        assertEquals("Nimo", UiStateMapper.sanitizeDeviceLabel("Nimo ab-cd-00-11-22-33"))
+        assertEquals("未命名设备", UiStateMapper.sanitizeDeviceLabel("abcd00112233"))
         val snapshot = GlassesSnapshot(LinkState.READY, deviceName = "private name")
-        assertEquals("已就绪", snapshot.stage())
-        assertEquals("右侧单击", GlassesInput.CLICK_RIGHT.label())
+        assertEquals("已就绪", UiStateMapper.stageLabel(snapshot))
+        assertEquals("右侧单击", UiStateMapper.inputLabel(GlassesInput.CLICK_RIGHT))
     }
 }
 
-/** 示例测试只允许订阅、发文字和退出。意外连接、开麦或写设置会直接使测试失败。 */
-private class ExampleSession : GlassesSession {
+/** 回归测试只允许订阅、发文字和退出。意外连接、开麦或写设置会直接使测试失败。 */
+private class StrictGreetingSession : GlassesSession {
     override var snapshot = GlassesSnapshot(LinkState.READY)
     var listener: GlassesListener? = null
     val texts = mutableListOf<String>()

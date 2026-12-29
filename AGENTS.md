@@ -1,13 +1,13 @@
-# Nimo Scaffold 开发约定
+# Unimo（Nimo Scaffold）开发约定
 
-这是从 NimoGo 提取的单模块 Android/Kotlin 脚手架。保留离线连接、设备状态、显示和输入，手机调试页与问候示例可替换。以本仓库为根目录工作。先看 [运行说明](README.md)，再按需查 [接入示例、排障和中文提示词](docs/AI_DEVELOPMENT.md)。
+这是基于 NimoGo 提取并演进的单模块 Android/Kotlin 智能眼镜伴侣应用（默认应用名 `Unimo`、安装 ID `com.unimo.app`、源码命名空间 `io.github.yingdu`）。保留离线连接、设备状态、显示和输入，采用 Industrial Tactile V12 界面与 `AppModule` 插件架构。以本仓库为根目录工作。先看 [运行说明](README.md)，再按需查 [3 步新增 AppModule](docs/development.md) 与 [AI 开发指南](docs/AI_DEVELOPMENT.md)。
 
 ## 从哪里改
 
 源码根目录为 `app/src/main/java/io/github/yingdu/`。
 
-- 手机页面从 `sample/DebugPage.kt` 和 `sample/DebugState.kt` 开始。在 `MainActivity.kt` 接按钮、权限和服务生命周期。
-- 眼镜功能放在 `features/`，参考 `HelloGlasses.kt` 里的文字和测试图。实现 `api/GlassesApp.kt` 中的 `GlassesApp`，复用现有 `AppHost`。纯手机功能无需创建眼镜应用。
+- 新增眼镜功能与独立配置页：在 `features/` 实现 `api/GlassesApp.kt` 与 `appcore/AppModule.kt`（参考 `HelloGlasses.kt` 与 `ChecklistFeature.kt`），在 `MainActivity.kt` 注册到 `AppRegistry`。复用现有 `AppCoordinator` / `AppHost`。
+- 调整手机页面与控件：在 `ui/screens/`、`ui/widgets/`、`ui/state/` 与 `ui/router/ScreenRouter.kt` 修改。所有设置与子页在单 Activity 内切换，绝不触发 `onStop()`/`detach()`，且设置与子页严格无 HUD 预览。
 - 设备命令、快照、监听器和错误见 `api/GlassesSession.kt`。通过 `GlassesService.LocalBinder.session` 使用会话。业务代码不要另建 GATT、发送协议帧或接管重连。
 
 ## 保持连接行为可预测

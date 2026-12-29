@@ -21,7 +21,7 @@
 安装及启动命令见 [README](../README.md)。下例为 macOS / Linux 终端，按需换安装 ID。多台设备时在每条 adb 命令的 adb 后加 `-s` 和目标手机序列号。
 
 ```sh
-APP_ID=io.github.nimogo.scaffold
+APP_ID=com.unimo.app
 adb devices -l
 adb shell pm path "$APP_ID"
 adb shell dumpsys activity services "$APP_ID"
@@ -35,7 +35,7 @@ APP_PID=$(adb shell pidof -s "$APP_ID" | tr -d '\r')
 if [ -n "$APP_PID" ]; then adb logcat --pid="$APP_PID"; fi
 ```
 
-服务的 `onLog` 当前为空实现，logcat 不提供完整驱动报文。先看页面「事件记录」和错误提示。记录只在该页面内存中保留最近 16 条，可点「清空记录」。排查时记下手机型号、Android 版本、固件、操作顺序、阶段和错误枚举。分享前移除蓝牙地址、设备名称、手机序列号、消息正文和音频内容。
+服务的 `onLog` 当前为空实现，logcat 不提供完整驱动报文。先看「系统设置 › 关于应用 › 日志」与主屏错误提示条。记录只在内存中保留最近 16 条，可点右上角「清空」。排查时记下手机型号、Android 版本、固件、操作顺序、阶段和错误枚举。分享前移除蓝牙地址、设备名称、手机序列号、消息正文和音频内容。
 
 ## 真机检查顺序
 
@@ -67,7 +67,7 @@ if [ -n "$APP_PID" ]; then adb logcat --pid="$APP_PID"; fi
 | 显示「已受理」却没有画面 | 先试短文字，查看 BUSY、丢页或退出事件，退出占用页面再手动发图。核对是否误用 NOTE 状态行或传入 PNG 文件字节 |
 | 只有一侧显示或手势无响应 | 等左右镜腿恢复互联，观察事件记录。先点「发文字」打开问候功能。测试图本身不会响应右击更新问候 |
 | 切后台后显示消失 | 默认 Activity.onStop 会关闭宿主。回前台重新打开功能。要结束连接请用「断开连接」或「停止并退出」 |
-| 删除示例后测试编译失败 | 检查 sample/ExampleTest.kt 对 HelloGlasses 和 DebugState 扩展的依赖，迁移对应测试 |
+| 移除或替换内置模块后测试编译失败 | 检查 `features/` 与 `regression/AppHostAndStateRegressionTest.kt` 对被删模块的引用并同步更新测试 |
 
 ## 只复测本地代码
 

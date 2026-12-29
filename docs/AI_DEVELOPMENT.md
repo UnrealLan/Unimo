@@ -1,162 +1,119 @@
-# 用 AI 开发 Nimo 眼镜应用
+# 用 AI 开发 Unimo 眼镜应用
 
-用 Android Studio 打开含 `gradlew` 的仓库根目录。应用运行在手机上。先按 [README](../README.md) 跑通手选连接和“发文字”，再替换示例。没有眼镜时，可先用假会话验证业务逻辑。
+用 Android Studio 或终端打开含 `gradlew` 的仓库根目录。应用运行在 Android 手机上，默认安装 ID 为 `com.unimo.app`，Kotlin 源码 `namespace` 为 `io.github.yingdu`。先按 [README](../README.md) 跑通离线构建与手选经典蓝牙连接，再按插件架构扩展功能。没有真机眼镜时，先用假会话（`GlassesSession` 测试替身）在 JVM 上验证完整业务逻辑。
 
-[项目约定](../AGENTS.md) · [计数器与最小连接页](development.md) · [会话接口与通信流程](api.md) · [复制中文提示词](#6-可直接复制的中文提示词)
+[项目约定](../AGENTS.md) · [3 步新增 AppModule](development.md) · [会话接口与通信流程](api.md) · [复制中文提示词](#6-可直接复制的中文提示词)
 
-## 1. 选对入口
+## 1. 选对入口与改动边界
 
-下表路径相对 [app/src/main/java/io/github/yingdu/](../app/src/main/java/io/github/yingdu/)。安装 ID 默认是 `io.github.nimogo.scaffold`，源码命名空间是 `io.github.yingdu`。
+下表路径相对 [app/src/main/java/io/github/yingdu/](../app/src/main/java/io/github/yingdu/)。
 
 | 想做的事 | 先看哪里 | 改动边界 |
 | --- | --- | --- |
-| 加手机页或按钮 | `sample/DebugPage.kt`、`sample/DebugState.kt`、`MainActivity.kt` | 现有界面用原生 View。页面渲染快照，Activity 负责权限、绑定和操作分发 |
-| 做眼镜功能 | `features/HelloGlasses.kt`、`api/GlassesApp.kt` | 模仿 `HelloGlasses` 或 `TestPattern`，用已有宿主切换功能，业务状态留在功能内 |
-| 查可调用接口 | [api/GlassesSession.kt](../app/src/main/java/io/github/yingdu/api/GlassesSession.kt)、`GlassesService.kt` | 接口定义命令、快照、事件和错误，服务负责前台连接、记忆、重发和清理 |
-| 画图或取音频 | `display/Frame.kt`、`display/Fonts.kt`、`display/PixelFont.kt`、`audio/NimoMic.kt` | 这些类仍在 `io.github.yingdu` 包。字体由服务初始化，音频只提供原始 Opus 帧 |
-| 定位底层问题 | `NimoClient.kt`、`NimoProtocol.kt`、`TempleClicks.kt` | 分别负责 GATT 与握手、帧编解码、镜腿点击去重。应用直接使用 `GlassesInput` |
+| 新增眼镜应用与独立配置页 | `appcore/AppModule.kt`、`appcore/AppRegistry.kt`、`features/ChecklistFeature.kt`、`MainActivity.kt` | 在 `features/` 实现 `GlassesApp` + `AppModule`，注册到 `MainActivity` 的 `AppRegistry`，主屏卡带与「系统设置 › 应用设置」双入口自动生效 |
+| 调整主屏或设置子页 UI | `ui/screens/`、`ui/widgets/`、`ui/router/ScreenRouter.kt`、`ui/theme/IndustrialTheme.kt` | 全量采用 Android Platform Views + Canvas（零第三方 UI 库）；主屏无底栏；所有系统设置与子页均严格无 HUD 预览且在单 Activity 内切换 |
+| 修改状态映射、收敛或日志 | `ui/state/UiModels.kt`、`UiStateMapper.kt`、`EventLogStore.kt` | 保持纯函数与不可变模型：未知值保留 `null -> "—"` / `"--"`；四键极性不变；16 条脱敏日志禁止含地址/设备名/正文/音频 |
+| 管理活跃应用、镜像或停麦 | `appcore/AppCoordinator.kt`、`appcore/Hud2bppDecoder.kt` | 协调器包装 `api/AppHost`，不要在业务层另建 `AppHost` 或重复订阅 `GlassesSession` |
+| 查设备会话能力与协议边界 | [api/GlassesSession.kt](../app/src/main/java/io/github/yingdu/api/GlassesSession.kt)、[docs/api.md](api.md) | `GlassesService.kt`、`NimoClient.kt`、`NimoProtocol.kt`、`TempleClicks.kt`、`api/*` 默认只读不改 |
+| 点阵绘图或原始音频 | `display/Frame.kt`、`display/Fonts.kt`、`display/PixelFont.kt`、`audio/NimoMic.kt` | 这些类仍在 `io.github.yingdu` 包。字体由服务初始化，音频只提供原始 Opus 帧 |
 
-## 2. 用镜腿单击翻阅离线清单
+## 2. 3 步新增一个 `AppModule`（含独立配置子页）
 
-以下是可选练习。新建 `features/Checklist.kt`，右击向后翻，左击向前翻。到达首尾后不重复发送，重开时回到第一项。
+仓库内已自带 3 个参考模块：
+- **`01 问候`**（`features/HelloGlasses.kt`）：纯文字 `PROMPTER` + 右镜腿单击更新 + 手机 HUD 文本镜像；
+- **`02 测试图`**（`features/HelloGlasses.kt`）：`Frame(...).done()` 输出 19,210B 2bpp 图像 + 协调器自动截取并镜像到手机 HUD；
+- **`03 清单`**（`features/ChecklistFeature.kt`）：镜腿左/右单击翻项、首尾限幅 + `hasConfigScreen = true` 独立配置子页 + `SharedPreferences` 本地持久化。
 
-```kotlin
-package io.github.yingdu.features
+新增第 4 个模块（例如提词卡片、离线倒计时或自定义清单）遵循固定 3 步：
 
-import io.github.yingdu.GlassesInput
-import io.github.yingdu.api.GlassesApp
-import io.github.yingdu.api.GlassesSession
+1. **在 `features/` 编写 `GlassesApp` + `AppModule`**：
+   - 纯文字模块在 `onOpen()` / `onInput()` 中调用 `session.showText(...)`，成功后回调 `mirror(HudPreview.Text(...))` 并通过 `onResult(result)` 上报结果；
+   - 图像模块覆写 `render(): ByteArray?` 返回 `Frame(...).done()`，由 `AppCoordinator` 自动调用 `session.showImage` 并更新 `HudPreview.Image2bpp`；内容变化时调用 `coordinator.redrawCurrent()`；
+   - 如需独立设置页，设置 `override val hasConfigScreen = true`，并在 `createConfigScreen(context, session, onBack)` 中返回复用 `buildSubPageHeader` 的暖沙全屏 View（**严禁嵌套 HUD 预览**）。
+2. **在 `MainActivity.kt` 的 `AppRegistry` 注册模块**：
+   - 注册顺序即主屏双列 Braun 符号卡带的展示顺序；
+   - 声明 `hasConfigScreen = true` 的模块会自动出现在「系统设置 › 应用设置」列表，点按自动压入 `ScreenRoute.AppConfig(module.id)`，返回时销毁视图、下次重进重建以读取最新配置。
+3. **编写 JVM 假会话测试并跑通构建**：
+   - 覆盖注册表校验、未就绪拒绝、输入响应与边界限幅、退出/`EXITED`/`onPageLost`/`BUSY`/`onClose` 后停响应、发送失败不写镜像，以及配置读写测试。
 
-class Checklist(
-    private val session: GlassesSession,
-    private val report: (Result<Unit>) -> Unit,
-) : GlassesApp {
-    private val items = listOf("带上钥匙", "关好窗户", "检查背包")
-    private var index = 0
+完整可运行的 `CounterModule` 示例代码见 [开发指南 · 3 步新增一个 AppModule](development.md#3-步新增一个-appmodule含独立配置子页)。
 
-    override fun onOpen() {
-        index = 0
-        show(0)
-    }
+## 3. 会话、路由与核心不变量
 
-    override fun onInput(input: GlassesInput) {
-        if (!session.snapshot.ready) return
-        when (input) {
-            GlassesInput.CLICK_RIGHT -> show(index + 1)
-            GlassesInput.CLICK_LEFT -> show(index - 1)
-            else -> Unit
-        }
-    }
+1. **绑定、可见性与单 Activity 路由**：沿用 `MainActivity.onStart` 的 `BIND_AUTO_CREATE`。在 `onServiceConnected` 拿到 `GlassesService.LocalBinder.session` 后，按顺序执行 `setVisible(true)`、`addListener(this)` 并创建唯一的 `AppCoordinator(session)`。所有系统设置、视场位置、关于眼镜、日志和应用配置子页均经 `ScreenRouter` 在同 Activity 内切换（API 33+ 动态接管 `OnBackInvokedCallback`，低版本兼容 `onBackPressed`），**绝不启动新 Activity 触发 `onStop()`/`detach()`**，从而保证开着 `02 测试图` 进入「视场位置」时眼镜显示不中断。
+2. **冷启动与经典蓝牙手选**：冷启动绝不自动连接上次设备。Android 12+ 先申请 `BLUETOOTH_CONNECT`，Android 13+ 独立按需申请 `POST_NOTIFICATIONS`。底部抽屉（`DevicePickerSheet` + `DevicePickerModel`）置顶推荐经典蓝牙眼镜、剥离 MAC 地址并明确警示/拦截 `_BLE` 条目。握手成功后服务才记住地址，`forgetDevice()` 仅清本地记忆。
+3. **未知值与四键极性**：未知电量、固件、亮度、视场档位与开关状态必须保留 `null -> "—"`（2 位数显 `"--"`），绝不伪装为 `0%` 或关闭。HUD 底部四枚硬件键严格纯图标、无额外 LED 状态点，统一「启用/亮屏=点亮，关闭/息屏/未知/未连接=暗灰凹陷」：
+   - 自动亮度 `☀A`（`AUTO_BRIGHTNESS`）
+   - 麦克风 `🎙`（默认关带斜杠暗灰，显式开亮红，退页/断线/`close()` 自动停麦）
+   - 抬头显示 `↑`（`HEAD_UP`，芥末黄）
+   - 屏幕开关 `⏻`（`DISPLAY_OFF == false` 亮屏信号橙点亮；`DISPLAY_OFF == true` / 未知 / 未连接暗灰凹陷）
+4. **写操作节流与回报收敛**：16 格亮度条与 2D 光路调节仪（326×264 逻辑视口，`OpticalFrustumMath` 经全部 121 组坐标零越界单测）在拖动期间保持 60fps 本地跟手，以 120ms 节流 + 松手去重补发向眼镜写值，并经 `PendingControlState` 在 1.8s 窗口内等待固件回报收敛（断线立即清空）。
+5. **退出范围**：再次点按已激活卡带或点 HUD `× 退出` 仅退出当前显示并自动停麦，保留蓝牙连接；重连排队时可点 `× 取消重发` 直达 `session.quitCurrent()`；切后台触发 `onStop()` 执行 `detach()` 释放界面与显示，前台服务维持手动连接；仅「系统设置 › 停止服务并退出」调用 `detach(shutdown = true)` 彻底结束服务。
 
-    private fun show(next: Int) {
-        if (next !in items.indices) return
-        val result = session.showText(items[next], status = "${next + 1}/${items.size}")
-        if (result.isSuccess) index = next
-        report(result)
-    }
-}
-```
-
-在 `MainActivity.kt` 将 `HelloGlasses` 的导入换为 `import io.github.yingdu.features.Checklist`，用下面代码替换 `onCreate` 内原有的 `page.text` 点击处理。保留现有的绑定和退出逻辑。
-
-```kotlin
-page.text.setOnClickListener {
-    val current = session ?: return@setOnClickListener
-    val checklist = Checklist(current) { result ->
-        result.onSuccess { accepted("清单") }.onFailure(::failed)
-    }
-    host?.open(checklist)?.onFailure(::failed)
-}
-```
-
-`open()` 检查宿主与会话，关闭旧功能后调用 `onOpen()` 和 `render()`。纯文字的 `render()` 默认返回 `null`，因此要单独处理 `showText()` 的结果。成功只表示本地受理。异步失败看 `onError` 和 `snapshot.lastError`。
-
-**改做图像时**，仿照 `TestPattern` 让 `render()` 返回 `Frame().apply { text("就绪", 16, 32) }.done()`。宿主调用 `showImage`，避免重复发送。内容变化后对同一实例调用 `host.redraw(app)` 并处理失败。每帧只调用一次 `done()`，它会释放位图，勿与 `bitmap()` 混用。
-
-## 3. 会话、输入和退出
-
-1. **绑定与订阅**。沿用 `MainActivity.onStart` 的 `BIND_AUTO_CREATE`。在 `onServiceConnected` 从 `GlassesService.LocalBinder.session` 取得会话，调用 `setVisible(true)`、`addListener(this)`，再建一个 `AppHost(session)`。首次订阅立即回调 `onSnapshot`，此时宿主可能尚未赋值。移除后再注册同一实例只从当前快照开始，旧订阅排队中的事件会取消。会话调用和回调都在主线程，耗时工作移出回调。
-2. **手选连接**。Android 12 起先申请 `BLUETOOTH_CONNECT`，Android 13 起独立处理可选通知权限。用 `pairedDevices()` 的返回项调用 `connect(device)`，避开 `_BLE`。握手成功才记忆设备，冷启动不会自动连接。`forgetDevice()` 只清本地记忆。
-3. **展示状态**。用 `snapshot.ready` 控制发送按钮。电量、充电、固件及设置等设备回报可晚于就绪，未知保留空值。可见时服务轮询电量。每个失败的 `Result` 可从 `GlassesException.error` 取错误码，提示文案参考 `DebugState.kt`。
-4. **处理输入**。Activity 的 `GlassesListener.onInput` 可记事件。业务只在当前 `GlassesApp.onInput` 处理单击、双击、长按或抬头低头，具体上报取决于页面和固件。宿主截获 `EXITED`，在 `onPageLost`、`BUSY` 或结束连接时也会退页。把计时器和异步任务的取消放在 `onClose()`。
-5. **决定退出范围**。`host.quit()` 关闭当前功能并调用 `quitCurrent()`，取消重发、停麦并保留连接。切后台或重建页面时按 `detach()` 移除页面监听、`setVisible(false)`、`host.close()` 并清引用，在 `onStop` 解绑。手动建立的前台连接可继续。`disconnect()` 取消重试并异步断开，换设备须等空闲。完全退出用 `shutdown()` 并解绑，下次重新绑定。
-
-### 其他可用命令
+### 其他可用会话命令
 
 | 能力 | 调用与限制 |
 | --- | --- |
-| 文字 | `showText("正文", status = "第 1 页")` 默认用 PROMPTER。备用页用 `showText("正文", page = DisplayPage.NOTE)`，不传状态行。长度按 UTF-8 字节校验 |
-| 图像 | 固件 NAV 页接收 452 × 170 的 2bpp 图像，共 19,210 字节，高位像素在前，0 最亮。无需地图服务 |
-| 设备设置 | `setBrightnessLevel` 取 0..16，`setDisplayLevel` 的 HEIGHT 或 DISTANCE 取 0..10。`setGlassesSetting` 支持 HEAD_UP、AUTO_BRIGHTNESS、DISPLAY_OFF。只在用户操作时写入，等设备回报更新状态 |
-| 弹窗 | `popup(title, text)` 的标题和正文分别按 51 和 256 个 UTF-8 字节截断 |
-| 眼镜麦克风 | 默认关闭。用户明确开启后检查 `micAvailable`，调用 `micStart()`，在 `onMicFrames` 接收原始帧，勿改写或阻塞。用完 `micStop()`，断线后需重新开启。未提供解码或识别 |
+| 文字 | `showText("正文", status = "1/3")` 默认用 `PROMPTER`。备用页 `DisplayPage.NOTE` 要求 `status = null`。长度按 UTF-8 字节校验 |
+| 图像 | 固件 NAV 页接收 452 × 170 的 2bpp 图像，严格 19,210 字节，高位像素在前，0 最亮。无需地图服务 |
+| 设备设置 | `setBrightnessLevel` 取 0..16，`setDisplayLevel` 的 `HEIGHT` 或 `DISTANCE` 取 0..10。`setGlassesSetting` 支持 `HEAD_UP`、`AUTO_BRIGHTNESS`、`DISPLAY_OFF`。只在用户操作时写入 |
+| 弹窗 | `popup(title, text)` 标题/正文分别按 51 / 256 UTF-8 字节截断；日志只记 `POPUP · OK/ERR`，绝不写正文 |
+| 眼镜麦克风 | 默认关闭。显式开启前检查 `micAvailable`，用完与断线自动 `micStop()`；不保存或打印原始音频 |
 
-## 4. 排查连接与保护协议
+## 4. 排查连接与保护只读驱动
 
-先看调试页最近 16 条内存事件和错误提示。需要更细信息时，在 Android Studio 给 `GlassesService.Session.onFailure`、`NimoClient.startHandshake` 和 `finishHandshake` 设断点。服务的 `onLog` 默认丢弃驱动日志。记录阶段、错误码、重试序号和时间即可。
+先打开「系统设置 › 关于应用 › 日志」查看最近 16 条脱敏内存事件流（`EventLogStore`），再核对主屏错误提示条。需要更细信息时，在 Android Studio 给 `GlassesService.Session.onFailure`、`NimoClient.startHandshake` 与 `finishHandshake` 设断点。
 
 | 卡在哪里 | 先检查 |
 | --- | --- |
-| 无设备、PERMISSION、FOREGROUND | 蓝牙开关、系统配对、附近设备授权、发起连接的页面是否可见 |
-| CONNECT、DISCOVERY、SUBSCRIPTION | 选中经典蓝牙设备、关闭占用连接的客户端，核对服务发现、RX 通知和描述符写入 |
-| TWS_TIMEOUT、CLOCK_SYNC | 两侧镜腿是否开机、有电且互联，是否收到校时 ACK。不要强行设置 READY |
-| BUSY、已受理却无画面 | 退出占用的固件页面，查看退页事件和异步错误，先发短文字再试双眼测试图 |
-| DISCONNECTED 且 retry > 0 | 服务仍在等待重试，恢复后可重发当前内容。用“取消重发”清内容或“断开连接”停止重试。最终空闲还需 retry 为 0 且未在断开 |
+| 无设备、`PERMISSION`、`FOREGROUND` | 蓝牙开关、系统配对、附近设备授权、发起连接时 Activity 是否可见 |
+| `CONNECT`、`DISCOVERY`、`SUBSCRIPTION` | 是否误选 `_BLE`、是否有其他客户端占用连接、服务发现与 RX 通知/CCCD 写入 |
+| `TWS_TIMEOUT`、`CLOCK_SYNC` | 两侧镜腿是否开机、有电且互联，是否收到校时 ACK。绝不强行置 READY |
+| `BUSY`、已受理却无画面 | 退出占用页面，查看日志中 `PAGE_LOST`/`ERR · BUSY`，先试 `01 问候` 再试 `02 测试图` |
+| `DISCONNECTED` 且 `retry > 0` | 服务仍在等待重试，主屏 HUD 右上角浮现 `× 取消重发`；彻底停止重试请点顶部胶囊选「断开连接」 |
 
-涉及底层时，先保留可复现的失败用例，并逐段核对以下行为。
-
-- **传输**。使用 `TRANSPORT_BREDR`，服务 0x7033，TX 0x2021，RX 0x2022。启用 RX 通知，有 CCCD 时等写成功，兼容缺少 CCCD 的固件。保留旧 GATT 回调过滤、串行写入、超时和断开后释放。
-- **握手**。等双镜腿 TWS 互联，再发 `SET_TIME` 并等 ACK。现有 TWS 等待 10 秒，ACK 等待 5 秒，校时最多尝试 3 次。随后设置手机类型、排队查询固件和设置，进入 READY，查询电量并安排 2 秒后复校。TWS 恢复时已有复校和内容重发逻辑。
-- **协议**。调整帧头 0xBF、命令与状态码、长度、CRC、分片大小或间隔前，核对 `NimoProtocol.kt` 与测试向量。保留 `APP_ID_NAV`、进页等待、提词器忙重试、主页拉取应答和有限重连，避免业务层重复重试。
+除非明确排障驱动缺陷，否则保持 `NimoProtocol.kt`、`NimoClient.kt`、`GlassesService.kt`、`TempleClicks.kt` 与 `api/*` 只读不改。若确需修改底层，先补复现单测并完整核对 BR/EDR（0x7033 / TX 0x2021 / RX 0x2022）、TWS 10s / 校时 ACK 5s×3、帧头 `0xBF` / CRC16 与主页拉取应答。
 
 ## 5. 构建、测试与交付
 
-准备 JDK 17、Android SDK Platform 36 和 Build Tools 35.0.0。设置 `ANDROID_HOME` 或在本地 `local.properties` 指定 `sdk.dir`。首次构建需获取 Gradle 和依赖。在仓库根目录执行以下命令。
+准备 JDK 17、Android SDK Platform 36 和 Build Tools 35.0.0（或复用 `/Volumes/SubDisk/unimo/.toolchain` 离线工具链）。在仓库根目录执行：
 
 ```sh
-./gradlew :app:assembleDebug :app:testDebugUnitTest
+./gradlew --offline :app:assembleDebug :app:testDebugUnitTest
 git diff --check
 git status --short
 ```
 
-APK 在 `app/build/outputs/apk/debug/app-debug.apk`，测试报告在 `app/build/reports/tests/testDebugUnitTest/index.html`。用 Android Studio 运行，或在已安装 Platform Tools 且手机授权调试后执行 `adb install -r app/build/outputs/apk/debug/app-debug.apk`。
+APK 位于 `app/build/outputs/apk/debug/app-debug.apk`，测试报告位于 `app/build/reports/tests/testDebugUnitTest/index.html`。
 
 | 验证层次 | 做什么，如何记录 |
 | --- | --- |
-| JVM 与假会话 | 测试根为 `app/src/test/java/io/github/yingdu/`。`GlassesCoreTest.kt` 测核心协议，`regression/WireRegressionTest.kt` 测分片与坏帧，`TempleClicksTest.kt` 测去重，`sample/ExampleTest.kt` 用假会话测输入与退出。清单应覆盖未就绪、首尾边界、无关输入、退出后无发送。记录命令和结果 |
-| 手机或模拟器 | 记录机型或模拟器、系统版本，检查启动不自动连接、拒权提示、旋转和后台清理。模拟器 UI 通过不能证明蓝牙互通 |
-| 手机配真眼镜 | 记录固件和实际观察。手选连接至就绪，发文字、右击、发测试图并目视双眼，退页、断线恢复、取消重发、断开与停止。未执行的项标为“未实测” |
-
-**扩展接口时**，先确认现有快照或命令能否满足需求。同步改 `GlassesSession` 与 KDoc、服务实现和必要的驱动代码，补齐错误映射、测试替身、异常与清理测试。给出可运行的调用示例，更新本指南、README 及受影响的接口文档。检查 `app/build.gradle.kts` 与 `app/src/main/AndroidManifest.xml` 的差异。保持默认离线，新增依赖、权限或外部服务时说明必要性、数据去向及拒绝后的行为。不要记录蓝牙地址、设备名、正文、音频或密钥。
+| JVM 单元测试 | 位于 `app/src/test/java/io/github/yingdu/`：核心协议与回归（`GlassesCoreTest`、`TempleClicksTest`、`regression/WireRegressionTest`、`regression/SessionListenersTest`、`regression/AppHostAndStateRegressionTest`）、核心底座（`Hud2bppDecoderTest`、`AppCoordinatorTest`、`UiStateMapperTest`、`ScreenRouterTest`）、控件与光路（`OpticalFrustumMathTest` 121 组零越界、`OpticsDragControllerTest`、`BrightnessDragControllerTest`、`DevicePickerModelTest`）及功能模块（`HelloGlassesModuleTest`、`ChecklistFeatureTest`）。如实报告命令与用例总数 |
+| 手机本地运行 | 记录机型与 Android 版本，核对冷启动不自动连、拒权提示、单 Activity 路由返键、离线编辑清单、切后台保活与彻底退出 |
+| 手机配真机眼镜 | 记录固件版本与实际目视观察：避开 `_BLE` 握手就绪、`01`/`02`/`03` 投屏与 HUD 镜像、16 格亮度、四键极性、亮着 `02 测试图` 进「视场位置」实调光路、`POP ↗` 弹窗、断线恢复与取消重发。未实测项明确标明「待真机验证」，绝不把「请求已受理」写成「眼镜已显示」 |
 
 ## 6. 可直接复制的中文提示词
 
-### 新增手机页面
+### 新增一个带独立配置页的 `AppModule`
 
 ```text
-先读 AGENTS.md 和 docs/AI_DEVELOPMENT.md。在现有调试页加“设备详情”入口，用原生 View 展示电量、充电状态和固件，支持返回。复用 MainActivity 的会话与快照，区分未知和 0%，不要重复绑定或增加权限。补状态测试，构建并报告已测与未测项。
+先读 AGENTS.md 和 docs/development.md。参照 features/ChecklistFeature.kt 的 AppModule 写法，在 features/ 新增一个「04 离线提词」模块：支持镜腿左/右单击翻页、首尾边界限幅、同步镜像到手机 HUD，并实现 hasConfigScreen = true 的无 HUD 独立配置子页（使用 SharedPreferences 离线编辑分段文本）。注册到 MainActivity 的 AppRegistry，不新增依赖或权限，不改底层驱动。补齐假会话单测与持久化测试，执行离线构建与全套单测并分开报告 JVM 结果与待真机验证项。
 ```
 
-### 新增眼镜显示功能
+### 新增一张 2bpp 图像功能卡带
 
 ```text
-参考 features/HelloGlasses.kt 的 TestPattern，在 features/ 实现一张离线电量卡片。用户点击新按钮且会话就绪时，用当前快照和 Frame 绘制电量与充电状态，未知值显示“—”。用现有 AppHost 打开和退出，处理失败。测试格式化和未就绪分支，列出双眼显示的真机检查步骤。
+先读 AGENTS.md 和 docs/AI_DEVELOPMENT.md。参考 features/HelloGlasses.kt 的 TestPatternModule，在 features/ 实现一个「04 电量状态卡」AppModule：在 render() 中用 Frame(fontPx = 24) 绘制当前快照的电量、充电状态和固件版本（未知值显示 "—"，区分 0% 与未知），由 AppCoordinator 自动发送并镜像到主屏 452×170 HUD。注册到 AppRegistry，补齐格式化与未就绪单测，列出双眼目视检查清单。
 ```
 
-### 处理设备输入
+### 扩展系统设置或诊断视图
 
 ```text
-按 docs/AI_DEVELOPMENT.md 的离线清单示例新增一个独立按钮，保留原问候按钮。仅当前功能收到 CLICK_RIGHT 时显示下一项，CLICK_LEFT 时显示上一项。复用宿主的输入和退出逻辑，不重复订阅。仿照 sample/ExampleTest.kt 验证首尾边界、无关输入、BUSY、退页和重开，单独说明是否实测镜腿。
+先读 AGENTS.md 和 ui/router/ScreenRouter.kt。在系统设置「关于应用」分组下新增一个无 HUD 诊断子页，复用 buildSubPageHeader 和 UiStateMapper 展示脱敏后的连接快照摘要（禁止显示蓝牙地址、原始设备名与音频数据），接入 ScreenRouter 路由栈与返回键，不触发 MainActivity.onStop()。补 ScreenRouter 与映射单测，执行构建与单测。
 ```
 
-### 排查连接问题
+### 排查连接或显示问题
 
 ```text
-手选已配对眼镜后一直未就绪。先根据调试页脱敏事件、snapshot.lastError 和 retry 定位最后成功阶段，再沿权限、BR/EDR、RX 订阅、TWS、校时 ACK 排查。缺少记录时列出最少需要补采的字段和断点。区分事实与推测，不绕过握手或盲改超时。能复现时补回归测试，再做最小修复。
-```
-
-### 扩展公共接口
-
-```text
-需要一个“立即刷新电量”按钮。先核对可见时轮询和 NimoClient.askBattery()，评估是否需新增 GlassesSession.refreshBattery()。若需要，复用已有 GET_BATTERY 路径，返回 Result<Unit> 表示本地受理，电量仍由 onSnapshot 更新。处理关闭、未就绪、撤权和重复点击，避免另起轮询。同步 KDoc、服务、示例、假会话、测试及相关文档，运行构建与单测，分开报告模拟和真机结果。
+手选已配对眼镜后未就绪或画面未显示。先根据「系统设置 › 关于应用 › 日志」的最近 16 条脱敏事件、主屏错误提示和 snapshot.retry 定位最后成功阶段，再沿蓝牙权限、BR/EDR 通道、RX 订阅、TWS 互联、校时 ACK 与 BUSY/PAGE_LOST 排查。区分事实与推测，不绕过握手或盲改超时；定位后先补复现单测再做最小修复。
 ```

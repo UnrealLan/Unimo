@@ -47,7 +47,7 @@
 | `disconnect()` | Unit | 立即取消重试，异步结束连接。空闲后同一会话可再连接 |
 | `shutdown()` | Unit | 停止连接并清除监听。随后解绑，重新使用需取得新会话 |
 
-`PairedDevice.name: String?` 可能为空，甚至是蓝牙地址。显示前可沿用示例的 `deviceLabel` 脱敏。`likelyNimo: Boolean` 仅按名称以 `nimo` 开头且不以 `_ble` 结尾判断，忽略大小写。`remembered: Boolean` 表示与上次记忆匹配。列表先按可能性，再按是否记住，最后按名称排序。请让用户选择，勿自动连接第一项。
+`PairedDevice.name: String?` 可能为空，甚至是蓝牙地址。显示前可沿用 [UiStateMapper.kt](../app/src/main/java/io/github/yingdu/ui/state/UiStateMapper.kt) 的 `sanitizeDeviceLabel` 脱敏。`likelyNimo: Boolean` 仅按名称以 `nimo` 开头且不以 `_ble` 结尾判断，忽略大小写。`remembered: Boolean` 表示与上次记忆匹配。列表先按可能性，再按是否记住，最后按名称排序。请让用户选择，勿自动连接第一项。
 
 ### 显示、设置与音频
 
@@ -94,7 +94,7 @@
 
 ### 错误处理速查
 
-即时失败不一定触发监听器。两条渠道都处理，中文提示可复用 [DebugState.kt](../app/src/main/java/io/github/yingdu/sample/DebugState.kt) 的 `hint()`。
+即时失败不一定触发监听器。两条渠道都处理，中文提示可复用 [UiStateMapper.kt](../app/src/main/java/io/github/yingdu/ui/state/UiStateMapper.kt) 的 `errorHint()`。
 
 | GlassesError | 处理 |
 | --- | --- |
