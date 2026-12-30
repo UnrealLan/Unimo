@@ -1,4 +1,4 @@
-// Nimo Scaffold 修改：仅展示随附的本地许可和设备数据说明。
+// Unimo 修改：仅展示随附的本地许可和设备数据说明。
 package io.github.yingdu
 
 import android.app.Activity

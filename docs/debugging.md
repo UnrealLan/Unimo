@@ -61,7 +61,7 @@ if [ -n "$APP_PID" ]; then adb logcat --pid="$APP_PID"; fi
 | SDK location not found、找不到 android-36 | 核对 ANDROID_HOME 或项目根目录 local.properties 的 sdk.dir，确认该目录下有 platforms/android-36 和 build-tools/35.0.0 |
 | Gradle 启动或下载失败 | 用 `java -version`、`./gradlew --version` 核对 JDK 17 与 Gradle 8.13。首次构建先联网，离线模式需要已有发行包和依赖缓存 |
 | adb 找不到或 unauthorized | 安装 Platform Tools，检查 PATH、USB 数据线和手机上的调试授权。多设备时指定目标 |
-| 安装签名冲突 | 保留原应用及数据，改用独立的 scaffoldApplicationId 构建并更新启动命令 |
+| 安装签名冲突 | 保留原应用及数据，改用独立的 unimoApplicationId 构建并更新启动命令 |
 | 列表为空或设备不对 | 在系统蓝牙设置确认已配对，打开蓝牙并重新打开列表。名称提示只用于排序，避开 _BLE |
 | 卡在连接或握手 | 断开其他客户端，检查两侧镜腿供电和距离。区分 DISCOVERY、SUBSCRIPTION、TWS_TIMEOUT 和 CLOCK_SYNC |
 | 显示「已受理」却没有画面 | 先试短文字，查看 BUSY、丢页或退出事件，退出占用页面再手动发图。核对是否误用 NOTE 状态行或传入 PNG 文件字节 |

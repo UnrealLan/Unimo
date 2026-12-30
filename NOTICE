@@ -1,6 +1,6 @@
-Nimo Scaffold
+Unimo
 基于 NimoGo v1.7.24（sherlock202/nimogo，提交 9b0ce1b）。
-Nimo Scaffold 修改了启动入口、清单、连接服务、协议、显示和音频接口、
+Unimo 修改了启动入口、清单、连接服务、协议、显示和音频接口、
 测试、资源及构建配置，移除了原应用业务、网络服务和发布流程。
 
 萤读 Yingdu

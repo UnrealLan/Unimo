@@ -1,4 +1,4 @@
-// Nimo Scaffold 修改：从 Apps.kt 提取可选的应用生命周期，允许纯文字功能。
+// Unimo 修改：从 Apps.kt 提取可选的应用生命周期，允许纯文字功能。
 package io.github.yingdu.api
 
 import io.github.yingdu.GlassesInput

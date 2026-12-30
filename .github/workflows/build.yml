@@ -1,9 +1,9 @@
-# Nimo Scaffold 仅构建调试包并运行测试。
+# Unimo 仅构建调试包并运行测试。
 name: Android checks
 on:
   workflow_dispatch:
   push:
-    branches: [main, master, scaffold]
+    branches: [main, master]
   pull_request:
 
 permissions:

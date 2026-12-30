@@ -1,4 +1,4 @@
-// Nimo Scaffold 修改：分离设备能力与原应用。
+// Unimo 修改：分离设备能力与原应用。
 package io.github.yingdu
 
 import android.graphics.Bitmap

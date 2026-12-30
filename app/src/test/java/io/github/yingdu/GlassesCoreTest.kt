@@ -1,4 +1,4 @@
-// Nimo Scaffold 修改：将通用设备断言与应用测试分离。
+// Unimo 修改：将通用设备断言与应用测试分离。
 package io.github.yingdu
 
 import org.junit.Assert.*

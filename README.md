@@ -1,4 +1,4 @@
-# Unimo（基于 Nimo Scaffold）
+# Unimo
 
 用 Android 手机连接已配对的 Nimo 智能眼镜，在手机上运行可扩展的离线 Kotlin 功能。眼镜负责显示与镜腿输入，无需向眼镜侧安装 APK。工程只有一个 `:app` 模块，运行时完全离线、零第三方运行时依赖，无需账号、API Key、厂商 SDK 或云端语音模型。冷启动仅绑定服务，需用户手动选择已配对的经典蓝牙眼镜后才建立连接。
 
@@ -37,7 +37,7 @@ Unimo 采用 **Industrial Tactile（Teenage Engineering × Braun）** 交互体�
 仅在原开发工作区内使用下面的路径：
 
 ```sh
-cd /Volumes/SubDisk/unimo/nimo-scaffold
+cd /Volumes/SubDisk/unimo/unimo
 test -f app/src/main/java/io/github/yingdu/api/GlassesSession.kt
 ```
 
@@ -92,7 +92,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n com.unimo.app/io.github.yingdu.MainActivity
 ```
 
-默认安装 ID 为 `com.unimo.app`。需要并存多套安装时，可在构建命令附加 `-PscaffoldApplicationId=com.example.myglasses` 并同步替换启动命令斜杠前的 ID。源码命名空间保持 `io.github.yingdu`，构建脚本禁止使用原版 ID `io.github.nimogo`。应用名称定义在 [strings.xml](app/src/main/res/values/strings.xml)。
+默认安装 ID 为 `com.unimo.app`。需要并存多套安装时，可在构建命令附加 `-PunimoApplicationId=com.example.myglasses` 并同步替换启动命令斜杠前的 ID。源码命名空间保持 `io.github.yingdu`，构建脚本禁止使用原版 ID `io.github.nimogo`。应用名称定义在 [strings.xml](app/src/main/res/values/strings.xml)。
 
 ## 5. 在眼镜上看到第一条消息
 
@@ -118,4 +118,4 @@ adb shell am start -n com.unimo.app/io.github.yingdu.MainActivity
 
 ## 来源与许可
 
-本项目基于 [NimoGo v1.7.24](https://github.com/sherlock202/nimogo/tree/9b0ce1b1e0f3e4fece8aec4d8079b8f1e817d9a7) 提取的 Nimo Scaffold，沿用萤读 Yingdu 及从 MentraOS 移植的 Nimo 驱动。代码采用 [Apache License 2.0](LICENSE)，修改与归属见 [NOTICE](NOTICE)。12 像素 Fusion Pixel Font 和 16 像素 GNU Unifont 点阵字体随附 [SIL OFL 1.1 许可](app/src/main/assets/fonts/)。二次分发时请保留适用的许可、归属及修改说明。应用内「系统设置 › 关于应用 › 开源许可」直接读取本地许可文件。
+本项目基于 [NimoGo v1.7.24](https://github.com/sherlock202/nimogo/tree/9b0ce1b1e0f3e4fece8aec4d8079b8f1e817d9a7) 精简演进，沿用萤读 Yingdu 及从 MentraOS 移植的 Nimo 驱动。代码采用 [Apache License 2.0](LICENSE)，修改与归属见 [NOTICE](NOTICE)。12 像素 Fusion Pixel Font 和 16 像素 GNU Unifont 点阵字体随附 [SIL OFL 1.1 许可](app/src/main/assets/fonts/)。二次分发时请保留适用的许可、归属及修改说明。应用内「系统设置 › 关于应用 › 开源许可」直接读取本地许可文件。

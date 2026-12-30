@@ -1,4 +1,4 @@
-# Unimo（Nimo Scaffold）开发约定
+# Unimo 开发约定
 
 这是基于 NimoGo 提取并演进的单模块 Android/Kotlin 智能眼镜伴侣应用（默认应用名 `Unimo`、安装 ID `com.unimo.app`、源码命名空间 `io.github.yingdu`）。保留离线连接、设备状态、显示和输入，采用 Industrial Tactile V12 界面与 `AppModule` 插件架构。以本仓库为根目录工作。先看 [运行说明](README.md)，再按需查 [3 步新增 AppModule](docs/development.md) 与 [AI 开发指南](docs/AI_DEVELOPMENT.md)。
 

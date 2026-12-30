@@ -1,5 +1,5 @@
 // 连接流程参考 MentraOS 旧版 Nimo 驱动（Apache License 2.0，提交 2c91f97be）。
-// Nimo Scaffold 修改：隔离会话、校验 GATT 回调、限制恢复并提供无业务的退出路径。
+// Unimo 修改：隔离会话、校验 GATT 回调、限制恢复并提供无业务的退出路径。
 package io.github.yingdu
 
 import android.annotation.SuppressLint

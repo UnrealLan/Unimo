@@ -1,4 +1,4 @@
-// Nimo Scaffold 修改：保留通用镜腿去重规则。
+// Unimo 修改：保留通用镜腿去重规则。
 package io.github.yingdu
 
 /**

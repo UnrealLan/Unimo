@@ -1,7 +1,7 @@
 // Nimo 眼镜蓝牙协议（帧编解码部分）
 // 移植自 MentraOS（Apache License 2.0）的 Nimo 驱动，提交 2c91f97be（2026-07-17，动态画布之前的版本）。
 // https://github.com/Mentra-Community/MentraOS
-// Nimo Scaffold 修改：提取弹窗图标，重组前逐片校验并限制缓存。
+// Unimo 修改：提取弹窗图标，重组前逐片校验并限制缓存。
 package io.github.yingdu
 
 import java.io.ByteArrayOutputStream

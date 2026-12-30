@@ -1,4 +1,4 @@
-// Nimo Scaffold 修改：从 NimoGo 分离连接生命周期，无业务启动任务。
+// Unimo 修改：从 NimoGo 分离连接生命周期，无业务启动任务。
 package io.github.yingdu
 
 import android.Manifest
@@ -98,7 +98,7 @@ class GlassesService : Service() {
         }
         val builder = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-            .setContentTitle("Nimo Scaffold").setContentText(label)
+            .setContentTitle("Unimo").setContentText(label)
             .setOngoing(true).setOnlyAlertOnce(true)
         packageManager.getLaunchIntentForPackage(packageName)?.let {
             builder.setContentIntent(PendingIntent.getActivity(this, 0, it,
