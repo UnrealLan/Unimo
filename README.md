@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="docs/images/icon.png" alt="Unimo 图标" width="76" />
+</p>
+
 # Unimo
 
 用 Android 手机连接已配对的 Nimo 智能眼镜，在手机上运行可扩展的离线 Kotlin 功能。眼镜负责显示与镜腿输入，无需向眼镜侧安装 APK。工程只有一个 `:app` 模块，运行时完全离线、零第三方运行时依赖，无需账号、API Key、厂商 SDK 或云端语音模型。冷启动仅绑定服务，需用户手动选择已配对的经典蓝牙眼镜后才建立连接。
@@ -12,7 +16,12 @@
 
 ## 1. 产品界面与架构概览
 
-Unimo 采用 **Industrial Tactile（Teenage Engineering × Braun）** 交互体系与 **单 Activity 内置路由栈（`ScreenRouter`）**：
+Unimo 采用 **Industrial Tactile（Teenage Engineering × Braun）** 交互体系与 **单 Activity 内置路由栈（`ScreenRouter`）**（以下界面预览按当前 V12 实现渲染）：
+
+| 主屏 · HUD 控台与符号卡带 | 系统设置 · 三级分组菜单 | 视场位置 · 2D 透视光路调节仪 |
+| :---: | :---: | :---: |
+| <img src="docs/images/ui-home.png" alt="Unimo 主屏界面预览" width="260" /> | <img src="docs/images/ui-settings.png" alt="Unimo 系统设置界面预览" width="260" /> | <img src="docs/images/ui-optics.png" alt="Unimo 视场位置界面预览" width="260" /> |
+| 452×170 2bpp 波导镜像、16 格亮度条、4 枚硬件键与 3 枚符号卡带 | 动态应用设置（清单）、眼镜设置、关于应用与停止服务退出 | 单 Activity 路由切换不中断眼镜画面，0–10 档视距/高度实时校准 |
 
 - **无底部导航栏主屏（`HomeScreen`）**：
   - **顶部品牌与设备栏**：左侧扬声器点阵格栅 + `UNIMO` 字标与信号橙圆点；右侧暗色在线与 5 格电量胶囊（未知电量严格展示 `—` 与暗格，点击管理经典蓝牙连接/断开）+ 右上角 `⚙` 系统设置圆键。
